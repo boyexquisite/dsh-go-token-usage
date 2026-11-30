@@ -1,5 +1,23 @@
 # Changelog / 更新日志
 
+## 未发布（2026-11-30 增量聚合）
+
+### 中文
+
+- 性能：`noteLive` 不再每次全量重建聚合。改成贡献式增量——每个 record / 每个会话的 pending 结算各算一份「贡献」，`#applyContribution` 负责加减；`noteLive` 只换掉本会话的 pending + unbook 贡献，全量重建只在扫描后做。
+  - 实测：400 会话 15.2ms → 0.19ms；真实库 750 会话 0.083ms（原约 28ms）。
+- 修复：桶的清理规则按「全量重建会不会留下它」逐类对齐：`days` 与 `modelsByDay` 减到 0 要删（全量只按当前贡献建桶，留着空桶会与重建不一致，fuzz 抓到的就是实时结算换日后旧日留了个空桶）；`sessions` 只在既没有 record 也没有 pending 时才删，否则面板会把「本对话 0 tokens」画成「—」；每 turn 的桶在该 record 有对应 turn 键时保留 0 条目。
+- 修复：同一份贡献里多个 turn 时，减旧贡献的过程中不能在外层 map 的循环里删它——否则剩下的 turn 被跳过，负数回冲丢失（每轮命中率分母偏小，实测 22 变 8）。
+- 清理：删掉 `#unbookContribution` 里对不存在字段 `slot.called` 的死判断。
+- 测试：新增 `test/agg-consistency.test.js`，fuzz 逐轮比对「增量状态」与「全量 rebuild」的每个聚合字段，另有定向回归覆盖上面的 turn 场景。
+
+### English
+
+- Perf: `noteLive` no longer rebuilds every record per model call. Aggregates are now assembled from per-record / per-session contributions, so a live settlement only swaps the contribution of its own session; the full rebuild runs after a scan.
+- Fix: totals buckets (`sessions`, `days`, per-turn) are kept at 0 instead of being deleted — a full rebuild keeps them while the record exists, and deleting them turned `session(id)` into undefined (panel drew "—" for a zero-token chat).
+- Fix: nested counter maps must not be deleted inside their own loop, otherwise a multi-turn contribution drops the remaining turns (per-turn hit-rate denominator read 8 instead of 22).
+- Test: `test/agg-consistency.test.js` fuzzes live settlements and compares every aggregate field against a full rebuild.
+
 ## 未发布（2026-11-30 复审）
 
 ### 中文
