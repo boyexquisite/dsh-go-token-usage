@@ -50,9 +50,11 @@
     "dsh": ">=0.2.1-rc.2 <0.3.0-0"
   },
   "scripts": {
+    "pretest": "node scripts/refcheck.mjs",
     "test": "node --test test/*.test.js",
-    "check": "node --test test/*.test.js && node -e \"import('./lib/index.js').then(()=>console.log('host half loads'))\"",
-    "prepack": "node scripts/clean-assets.mjs"
+    "check": "node scripts/refcheck.mjs",
+    "prepack": "node scripts/clean-assets.mjs",
+    "check:update": "node scripts/refcheck.mjs --update"
   },
   "dsh": {
     "bundle": {
@@ -112,5 +114,9 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
   }
 }

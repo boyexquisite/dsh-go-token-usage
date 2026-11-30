@@ -9,3 +9,6 @@ assets/usage-*.png
 # Python bytecode from render.py smoke tests
 __pycache__/
 *.pyc
+
+# 本地开发锁文件：devDeps 只有类型检查工具链，版本已在 package.json 钉死，不发版也不复现
+package-lock.json

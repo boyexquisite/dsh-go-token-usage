@@ -1,0 +1,21 @@
+{
+  "generated": "2026-11-30T07:37:33.327Z",
+  "errors": [
+    "lib/ledger.js | TS2339 | Property 'cacheCounters' does not exist on type '{ seq: number; time: number; totals: any; model: string; step?: number; }'.",
+    "lib/ledger.js | TS2339 | Property 'independent' does not exist on type '{ seq: number; time: number; totals: any; model: string; step?: number; }'.",
+    "lib/ledger.js | TS2339 | Property 'maxCacheBytes' does not exist on type '{ home?: string; now?: () => number; }'.",
+    "lib/ledger.js | TS2339 | Property 'maxDecodedBytes' does not exist on type '{ home?: string; now?: () => number; }'.",
+    "lib/ledger.js | TS2339 | Property 'maxLineBytes' does not exist on type '{ home?: string; now?: () => number; }'.",
+    "lib/ledger.js | TS2339 | Property 'maxLines' does not exist on type '{ home?: string; now?: () => number; }'.",
+    "lib/ledger.js | TS2339 | Property 'maxLogBytes' does not exist on type '{ home?: string; now?: () => number; }'.",
+    "lib/ledger.js | TS2339 | Property 'provider' does not exist on type '{ seq: number; time: number; totals: any; model: string; step?: number; }'.",
+    "lib/ledger.js | TS2339 | Property 'reason' does not exist on type '{ ok: true; file: string; ino: number; } | { ok: false; reason: \"blocked\" | \"busy\"; }'.",
+    "lib/ledger.js | TS2339 | Property 'saveDebounceMs' does not exist on type '{ home?: string; now?: () => number; }'.",
+    "lib/ledger.js | TS2339 | Property 'turn' does not exist on type '{ seq: number; time: number; totals: any; model: string; step?: number; }'.",
+    "lib/ledger.js | TS2339 | Property 'void' does not exist on type '{ seq: number; time: number; totals: any; model: string; step?: number; }'.",
+    "lib/render.js | TS2769 | No overload matches this call.",
+    "lib/tally.js | TS2304 | Cannot find name 'Totals'.",
+    "lib/tally.js | TS2363 | The right-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.",
+    "lib/view.js | TS2363 | The right-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type."
+  ]
+}
