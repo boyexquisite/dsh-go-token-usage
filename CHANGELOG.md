@@ -1,5 +1,19 @@
 # Changelog / 更新日志
 
+## 未发布（2026-11-30 复审）
+
+### 中文
+
+- 修复（P1）：seeded 日志重置时漏清 `lastSlot` / `cachePrompt` / `cachePromptTurns`。文件头丢了但 `session/end-seed{inherited:true}` 还在时，父对话的「已计槽位」会留着，随后来一笔同槽实时结算，`#rebuild` 的 unbook 去扣一笔从没进过聚合的 token，当天桶变负数（面板显示「—」），命中率也从 50% 显示成 1.0%。
+- 修复（P2）：五个 token 字段一个都没带的事件（只回 `totalTokens`、或字段名对不上）以前按「合法的零结算」处理，会顶掉同槽位已计的账（实测 1050 token 静默蒸发且 `partial` 仍为 false）。现在这种事件当「没有结算」；字段齐全但都是 0 仍按零结算。
+- 清理：删掉无人调用的 `turnCacheKnown()`。
+
+### English
+
+- Fix (P1): resetting a seeded record also clears `lastSlot` / `cachePrompt` / `cachePromptTurns`. The stale slot made `#rebuild` unbook tokens it never added (negative day bucket, panel shows "—") and the hit rate read 1.0% instead of 50%.
+- Fix (P2): an event with none of the five counters (only `totalTokens`, or renamed fields) is no longer treated as a legitimate zero settlement that replaces the slot's counted call.
+- Chore: drop the unused `turnCacheKnown()`.
+
 ## 0.3.5
 
 ### 中文
