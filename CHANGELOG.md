@@ -1,6 +1,22 @@
 # Changelog / 更新日志
 
-## 未发布（2026-11-30 增量聚合）
+## 未发布（2026-11-30 增量聚合 · 12-01 复审见下）
+
+
+### 2026-12-01 复审
+
+- 修复（P2）：`recount()` 把「按大小被跳过」的日志（0 字节 / 超上限）当成不存在，
+  而扫描侧是「跳过但保留账」—— 核对行会把整段历史报成「差 N tokens」。现在这两类
+  也记进 `unavailable`，核对按「不完整」处理。
+- 修复（P2）：`compareRecount` 自己按 entries 相加算账面值，漏了聚合侧的「void 不
+  计数」和「被实时重结算顶掉的日志槽先扣」，同一份 pending 面板显示 150、核对行算成
+  250。改用聚合用的那份 contribution（`#liveContribution(id, false)` 只读模式）。
+- 修复（P3）：`cacheDropped` 只增不减，缓存重写健康后仍挂着「N 条缓存记录损坏」；
+  写入成功后清零。
+- 修复（P3）：`noteLive` 的计数校验从 `isFinite` 收紧到「非负安全整数」，与
+  `tally.count()` 同口径（两次 `1e308` 相加会变 Infinity，JSON 里是 null）。
+- 修复（CI）：同 dsh-go-files —— 工作流补 `npm install`，否则 pretest 直接失败。
+
 
 ### 中文
 

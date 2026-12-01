@@ -20,7 +20,6 @@ const messageNoUsage = (seq, turn, step, streamUsage) => JSON.stringify({ type: 
 const attempt = (seq, turn, step, us) => JSON.stringify({ type: 'assistant/attempt', seq, time: NOW + seq * 1000, data: { turn, step, stream: us.map((u) => ({ type: 'chunk', chunk: { type: 'usage', usage: u } })) } })
 const retry = (seq, turn, step) => JSON.stringify({ type: 'llm/retry-started', seq, time: NOW + seq * 1000, data: { turn, step } })
 const endSeed = (seq, inherited) => JSON.stringify({ type: 'session/end-seed', seq, time: NOW, data: inherited === undefined ? {} : { inherited } })
-const noise = (seq) => JSON.stringify({ type: 'tool/result', seq, time: NOW, data: { text: 'x'.repeat(100) } })
 const z = (lines, split) => {
   const text = lines.join('\n') + '\n'
   if (split === undefined) return zlib.zstdCompressSync(Buffer.from(text, 'utf8'))

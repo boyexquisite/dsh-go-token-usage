@@ -33,5 +33,9 @@ jobs:
       - name: Install Pillow (render tests draw a real PNG)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil fonts-noto-cjk >/dev/null
+      # pretest 是 tsc --checkJs 的引用体检，需要 devDependencies 里的 typescript；
+      # 不装的话 npm test 直接在 pretest 退出码 2（2026-12-01：CI 自 11-30 起全红）。
+      - name: Install devDependencies (typescript for the reference check)
+        run: npm install --no-audit --no-fund
       - name: Test
         run: npm test
