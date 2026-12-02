@@ -262,6 +262,25 @@ test('P3: a cache written by a newer build is never overwritten', async () => {
   }
 })
 
+test('a schema upgrade after load preserves the new cache and the previous backup', async (t) => {
+  const h = makeHome()
+  t.after(() => rmSync(h.root, { recursive: true, force: true }))
+  writeFileSync(h.file, frame([header(), call(1)]))
+  const ledger = new UsageLedger({ home: h.root, now: () => NOW })
+  await ledger.refresh()
+  mkdirSync(h.cache, { recursive: true })
+  const file = join(h.cache, 'index.json')
+  const upgrade = JSON.stringify({ v: 99, future: 'new schema' })
+  const backup = JSON.stringify({ v: 10, files: {} })
+  writeFileSync(file, upgrade)
+  writeFileSync(`${file}.bak`, backup)
+  ledger.noteLive(SESSION, 2, NOW, usage(1, 1, 1), 'm1', 2, 'p', 1)
+  ledger.dispose()
+  assert.equal(ledger.sourceState().cacheNewer, true)
+  assert.equal(readFileSync(file, 'utf8'), upgrade)
+  assert.equal(readFileSync(`${file}.bak`, 'utf8'), backup)
+})
+
 // ── 复审 P3：slots / closedSlots 不再无限增长 ───────────────────────────────
 
 test('P3: saved live slots are pruned once the log holds the call', async () => {
