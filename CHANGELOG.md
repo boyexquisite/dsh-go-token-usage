@@ -1,5 +1,14 @@
 # Changelog / 更新日志
 
+## 未发布（2026-12-02）
+
+- 修复（P1）：账本锁的身份换成 `dev:ino + birthtime`（`lockIdOf`）。inode 号会被内核
+  复用：一把锁被当陈旧回收、另一个实例立刻在同一路径建锁，新锁可能拿到同一个 ino；
+  原来「抢陈旧锁」「释放自己的锁」只比 dev:ino，就可能删掉别人的活锁，两个实例同时写
+  账本、丢更新。心跳是 `utimes`，改的是 ctime/mtime，birthtime 不动，所以活锁不会被误判。
+- 保障：新增 `scripts/check-ino.mjs` 并挂进 `pretest`。以后任何一处 `.ino` 比对，如果
+  没同时比 birthtime/ctime、也没写 `ino-ok:` 理由，`npm test` 直接失败。
+
 ## 未发布（2026-11-30 增量聚合 · 12-01 复审见下）
 
 

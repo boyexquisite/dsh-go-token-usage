@@ -50,7 +50,7 @@
     "dsh": ">=0.2.1-rc.2 <0.3.0-0"
   },
   "scripts": {
-    "pretest": "node scripts/refcheck.mjs",
+    "pretest": "node scripts/refcheck.mjs && node scripts/check-ino.mjs",
     "test": "node --test test/*.test.js",
     "check": "node scripts/refcheck.mjs",
     "prepack": "node scripts/clean-assets.mjs",
