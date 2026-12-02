@@ -25,12 +25,16 @@ const SAFE = /birthtime|ctime/i
 const MARK = /ino-ok:/
 
 /**
- * 行内、或者上面几行里有没有 ino-ok 说明。理由常常要写两三行，也可能被夹在一个
- * 跨行的 if 条件上面，所以按「邻近 4 行」找，不要求紧贴。
+ * 行内、或者紧贴在上一行的注释块里有没有 ino-ok 说明。
+ *
+ * 故意不放宽到「邻近几行」：那样两行相邻的 `.ino` 会互相借光，门就漏了。
+ * 跨行的 if 条件想写理由，就把条件先收成一个变量，标记写在那行。
  */
 function marked(lines, index) {
-  for (let k = index; k >= 0 && k > index - 5; k -= 1) {
+  if (MARK.test(lines[index])) return true
+  for (let k = index - 1; k >= 0 && k > index - 4; k -= 1) {
     if (MARK.test(lines[k])) return true
+    if (!/^\s*(\/\/|\*|\/\*)/.test(lines[k])) return false
   }
   return false
 }
