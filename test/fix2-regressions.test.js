@@ -319,3 +319,18 @@ test('P3: 主文件缺失时，.bak 里的更高版本同样只读不写', async
   assert.equal(existsSync(file), false, '不能新建主文件把更高版本遮蔽掉')
   assert.equal(readFileSync(`${file}.bak`, 'utf8'), newer)
 })
+
+test('P3: dispose 之后不再排新的保存', async (t) => {
+  const h = makeHome()
+  t.after(() => rmSync(h.root, { recursive: true, force: true }))
+  writeFileSync(h.file, frame([header(), call(1)]))
+  const ledger = new UsageLedger({ home: h.root, now: () => NOW, saveDebounceMs: 0 })
+  await ledger.refresh()
+  await new Promise((resolve) => setTimeout(resolve, 30)) // 让首次保存跑完
+  ledger.dispose()
+  const file = join(h.cache, 'index.json')
+  const before = readFileSync(file, 'utf8')
+  ledger.noteLive(SESSION, 9, NOW, usage(1, 1, 1), 'm1', 9, 'p', 1)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(readFileSync(file, 'utf8'), before, 'dispose 之后还在写盘')
+})
