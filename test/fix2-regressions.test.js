@@ -302,3 +302,20 @@ test('P3: saved live slots are pruned once the log holds the call', async () => 
     rmSync(h.root, { recursive: true, force: true })
   }
 })
+
+test('P3: 主文件缺失时，.bak 里的更高版本同样只读不写', async (t) => {
+  const h = makeHome()
+  t.after(() => rmSync(h.root, { recursive: true, force: true }))
+  writeFileSync(h.file, frame([header(), call(1)]))
+  mkdirSync(h.cache, { recursive: true })
+  const file = join(h.cache, 'index.json')
+  const newer = JSON.stringify({ v: 99, files: {}, pending: {}, future: true })
+  writeFileSync(`${file}.bak`, newer) // 主文件不写：模拟 rename 成 .bak 后进程被杀
+  const ledger = new UsageLedger({ home: h.root, now: () => NOW })
+  await ledger.refresh()
+  assert.equal(ledger.sourceState().cacheNewer, true)
+  ledger.noteLive(SESSION, 2, NOW, usage(1, 1, 1), 'm1', 2, 'p', 1)
+  ledger.dispose()
+  assert.equal(existsSync(file), false, '不能新建主文件把更高版本遮蔽掉')
+  assert.equal(readFileSync(`${file}.bak`, 'utf8'), newer)
+})
