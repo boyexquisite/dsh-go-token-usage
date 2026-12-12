@@ -24,12 +24,14 @@ if (!fs.existsSync(tscBin)) {
 }
 
 let raw = ''
+let tscStatus = 0
 try {
   raw = execFileSync(tscBin, ['-p', 'tsconfig.check.json'], {
     cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   })
 } catch (err) {
   raw = `${err.stdout || ''}${err.stderr || ''}`
+  tscStatus = typeof err.status === 'number' ? err.status : 1
 }
 
 const LINE = /^(.+?)\((\d+),(\d+)\): (error) (TS\d+): (.+)$/
@@ -44,6 +46,17 @@ for (const line of raw.split('\n')) {
 }
 
 const keys = [...found.keys()].sort()
+
+// tsc 非零退出、却一条诊断都解析不出来，说明检查本身没跑通（tsconfig 路径不对、node_modules
+// 里的 tsc 坏了、被信号杀掉……），不是「没有错误」。以前这里落到「OK（无新增）」并在 exit 0
+// 里退出，等于体检没做还盖章；现在直接失败，--list / --update 也不例外（尤其是 --update，
+// 它会拿空结果覆盖基线）。
+if (tscStatus !== 0 && keys.length === 0) {
+  console.error(`tsc 退出码 ${tscStatus}，但没有一条可解析的诊断 —— 不是「没有错误」，是引用体检没跑通：`)
+  const tail = raw.trim() === '' ? '(tsc 没有任何输出)' : raw.trim().split('\n').slice(-20).join('\n')
+  for (const line of tail.split('\n')) console.error(`  ${line}`)
+  process.exit(2)
+}
 
 if (mode === 'list') {
   for (const k of keys) console.log(`  ${k}  @${found.get(k).at.join(',')}`)

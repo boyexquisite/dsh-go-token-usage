@@ -312,21 +312,20 @@ function stampNow() {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
 }
 
+/** Both binaries fail the same way on Windows: the shims need a shell. */
+const WINDOWS_UNSUPPORTED = 'Windows 暂不支持这个安装器：dsh / pnpm 在 Windows 上是 .cmd shim，无法安全地不经 shell 执行。请在 WSL 里安装，或按 README 手动安装。'
+
 function requireEnv() {
   if (dshBin === undefined) {
-    if (process.platform === 'win32') {
-      console.error('Windows 暂不支持这个安装器：dsh / pnpm 在 Windows 上是 .cmd shim，无法安全地不经 shell 执行。请在 WSL 里安装，或按 README 手动安装。')
-    } else {
-      console.error('找不到 dsh 命令（或它只在相对/可被他人写的目录里）：先在目标主机装好 DSH，并让 dsh 出现在安全的 PATH 目录里。')
-    }
+    console.error(process.platform === 'win32'
+      ? WINDOWS_UNSUPPORTED
+      : '找不到 dsh 命令（或它只在相对/可被他人写的目录里）：先在目标主机装好 DSH，并让 dsh 出现在安全的 PATH 目录里。')
     process.exit(1)
   }
   if (pnpmBin === undefined) {
-    if (process.platform === 'win32') {
-      console.error('Windows 暂不支持这个安装器：dsh / pnpm 在 Windows 上是 .cmd shim，无法安全地不经 shell 执行。请在 WSL 里安装，或按 README 手动安装。')
-    } else {
-      console.error('找不到 pnpm（或它只在相对/可被他人写的目录里）：dsh plugin add 需要 pnpm。先装一个再重试。')
-    }
+    console.error(process.platform === 'win32'
+      ? WINDOWS_UNSUPPORTED
+      : '找不到 pnpm（或它只在相对/可被他人写的目录里）：dsh plugin add 需要 pnpm。先装一个再重试。')
     process.exit(1)
   }
 }
@@ -354,7 +353,6 @@ async function fetchBridgeFile(file) {
       const body = Buffer.from(await res.arrayBuffer())
       if (body.length === 0) throw new Error('空文件')
       if (BRIDGE_REF === BRIDGE_PINNED) {
-        const { createHash } = await import('node:crypto')
         const got = createHash('sha256').update(body).digest('hex')
         const want = BRIDGE_SHA256[file]
         if (want === undefined) throw new Error(`没有 ${file} 的哈希，拒绝安装`)

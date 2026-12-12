@@ -209,6 +209,72 @@ test('a seeded log with a lost header still skips its inherited prefix', async (
   }
 })
 
+test('an inherited-prefix cut clears every aggregate field, not a hand-picked list', async () => {
+  // 隐式不变量：`#parse` 的 end-seed 分支按字段名逐个把父对话的账清掉。哪天给 record
+  // 加了新的聚合字段却忘了加进那份清单，父前缀就会漏进子对话的今日/命中率（2026-11-30
+  // 复审 P1 就是漏了 lastSlot / cachePrompt*）。这里不抄那份清单：拿一份「只有头部的
+  // 干净日志」解析出来的空 record 当基准，逐字段比，漏掉的字段自己会跳出来。
+  const cut = home()
+  const blank = home()
+  const identity = new Set(['id', 'origin', 'createdAt', 'isSeeded', 'inheritedCut', 'version',
+    'mtimeMs', 'size', 'ctimeMs', 'tzOffset', 'partial', 'tornSeeded'])
+  try {
+    // No header: the inherited prefix is folded first and then cut by the marker,
+    // which is the branch that has to clear the aggregate fields one by one.
+    writeFileSync(cut.zstd, frame([
+      call(0, 1, 1, 100, 1000, 10),
+      call(1, 2, 1, 100, 1000, 10),
+      JSON.stringify({ type: 'session/end-seed', seq: 2, time: NOW, data: { inherited: true } }),
+    ]))
+    writeFileSync(blank.zstd, frame([header()]))
+    const cutLedger = new UsageLedger({ home: cut.root, now: () => NOW })
+    const blankLedger = new UsageLedger({ home: blank.root, now: () => NOW })
+    await cutLedger.refresh()
+    await blankLedger.refresh()
+    assert.equal(tokens(cutLedger), 0, 'the inherited prefix bills nothing')
+    const seeded = cutLedger.records.get(cut.zstd)
+    const empty = blankLedger.records.get(blank.zstd)
+    assert.equal(seeded.isSeeded, true)
+    const keys = new Set([...Object.keys(seeded), ...Object.keys(empty)])
+    for (const key of keys) {
+      if (identity.has(key)) continue
+      assert.deepEqual(seeded[key], empty[key], `record field "${key}" still holds the inherited prefix`)
+    }
+    cutLedger.dispose()
+    blankLedger.dispose()
+  } finally {
+    rmSync(cut.root, { recursive: true, force: true })
+    rmSync(blank.root, { recursive: true, force: true })
+  }
+})
+
+test('two copies of one session: Verify picks the same winner as the panel', async () => {
+  // 同 id 的两份副本描述同一批调用，只能算一份。面板按「日志位置 → 引擎服务的那一代 →
+  // 文件还在 → 更大」挑（#dedupeSessions）；recount 以前在日志位置打平时改成「谁 token 多
+  // 挑谁」，于是同一份数据面板显示 24、核对说差 22176 —— 假的「差 N tokens」。现在两边共用
+  // compareCopies()，这条用例就是那个反例。
+  const root = mkdtempSync(join(tmpdir(), 'history-tie-'))
+  try {
+    const copies = [join(root, 'sessions', 'proj-a', 'session-aaa'), join(root, 'sessions', 'proj-b', 'session-aaa')]
+    for (const dir of copies) mkdirSync(dir, { recursive: true })
+    // call(seq, turn, step, input, cached, output): same log position (seq 1, 2), so only
+    // the generation separates them — v4 is far fatter, v5 is what the engine serves.
+    const fat = [header(), call(1, 1, 0, 1000, 10000, 100), call(2, 2, 0, 1000, 10000, 100)].join('\n') + '\n'
+    const slim = [header(), call(1, 1, 0, 1, 10, 1), call(2, 2, 0, 1, 10, 1)].join('\n') + '\n'
+    writeFileSync(join(copies[0], 'session.v4.jsonl'), fat)
+    writeFileSync(join(copies[1], 'session.v5.jsonl'), slim)
+    const ledger = new UsageLedger({ home: root, now: () => NOW })
+    await ledger.refresh()
+    assert.equal(tokens(ledger), 24, 'the panel counts the generation the engine serves (2 × 12)')
+    const recount = await ledger.recount()
+    assert.equal(totalTokens(recount.totals), 24, 'and Verify reads the same copy, not the fatter one (2 × 11100)')
+    assert.match(verifyLine(ledger, recount), /一致/, 'so the check line says consistent')
+    ledger.dispose()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('a damaged cache falls back to the backup instead of losing history', async () => {
   const h = home()
   try {

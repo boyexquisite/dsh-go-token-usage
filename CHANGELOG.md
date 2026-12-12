@@ -1,5 +1,96 @@
 # Changelog / 更新日志
 
+## 未发布（2026-12-12 全量审计）
+
+### 中文
+
+- 性能：扫描证明「这一趟没有解析任何日志，也没改动 record 的 alias / missing 状态」时不再跑
+  `#rebuild()`。聚合是 `records + pending` 的纯函数，而 `pending` 只按 `rec.lastSeq` 修剪——
+  空转一趟动不了它。`#scan` 现在用 `aggregatesDirty` 显式记录「哪个分支能让聚合变」，
+  `#dedupeSessions()` 也返回自己是否挪过 alias，`#rebuild` 只在 dirty 或首扫时执行。
+  - 实测（400 会话，本机离线基准，基线与改后交错跑 3 轮取中位）：轮询期间事件循环最长阻塞
+    **29.2 → 5.6 ms**、p95 **16.8 → 5.6 ms**；单次 `rebuildAggregates()` 实测算掉的那段同步耗时
+    是 8–9 ms。空转轮询的墙钟时间由异步 I/O 主导，在噪声内（中位 76.5 → 68.2 ms）。每次模型调用
+    后 1.5 s 防抖触发的那趟扫描同样受益。
+- 清理：`/proc`、`/sys`、`/dev` 三条路径判断原来在 `ledger.js`、`render.js`、`exec.js` 各有一份，
+  统一走 `exec.js` 的 `isPseudoFsPath()`（行为不变：`resolve` 抛错仍按 pseudo 处理，宁可拒绝）。
+- 清理：`#slotsForSave()` 不再自己拼 `closed` 表——它由 `mergeRetryMarks()` 的 `retries.closed`
+  产出，同一个字段两个生产者正是写出陈旧副本的路子；这个方法上重复的 JSDoc 也只留一份。
+- 清理：扫描与 `recount()` 的「最完整一代胜出」排序收成同一个 `byCompleteness()`：Verify 与扫描
+  不会再各用一套规则（历史上有过核对报假差）。
+- 修复（假差）：同 id 两份副本的平手判据统一成 `compareCopies()`（日志位置 → 引擎服务的那一代 →
+  日志还在 → 更大 → 文件名），`#dedupeSessions()` 与 `recount()` 共用。以前 recount 在日志位置
+  打平时改成「谁 token 多挑谁」，同一份数据面板显示 24、核对报「差 22176」。
+- 性能：会话目录名缓存。`#sessionFiles()` 按 `dev:ino:birthtime` + mtime/ctime 校验复用上次的
+  目录条目，**且要求目录时间戳已 ≥ 2 s**（粗粒度文件系统上同秒新建的条目不会改 mtime）。只缓存
+  名字，日志仍逐个 stat —— 追加不会动目录时间戳，靠的就是这一次 stat。实测 400 会话：readdir
+  **402 → 2 次/轮**，stat 801 次/轮不变（合计 1203 → 803，−33%），同进程 A/B 墙钟 60.6 → 51.0 ms/轮。
+  失效保守：目录不可读、或记住的名字 stat 失败，就丢掉缓存改用真实列表（失败从不入缓存，也不会
+  把陈旧名字报成「读不了的路径」）；上限 4096 条按最近使用淘汰。
+- 清理：`#parse` 末尾那行 `rec.totals = emptyTotals()` 已删 —— 折叠过程中没有任何路径写
+  `rec.totals`（结算都进 `rec.days` / `rec.turns` / 缓存计数），值仍是 `emptyRecord()` 的空账，
+  紧接着的求和是它唯一的生产者；留一行恒为空的操作只会误导成「这里需要重置」。
+- 清理：`pickTempDir()` 去掉没用到的 `now` 参数；`cacheDenied` 构造时初始化（`sourceState()`
+  不会再返回 `undefined`）；安装器的 Windows 提示只留一份；`fetchBridgeFile` 不再动态 import
+  已经静态引入的 `createHash`。
+- 加固（pretest 两道门改为 fail-closed）：`scripts/refcheck.mjs` 以前在 `tsc` 非零退出、
+  却一条诊断都解析不出来时（tsconfig 路径错、node_modules 里的 tsc 坏了、被信号杀掉），
+  会落到「OK（无新增）」并 exit 0 —— 体检没做还盖章；现在直接 exit 2 并把 tsc 输出贴出来，
+  `--list` / `--update` 同样不例外（`--update` 尤其不能用空结果覆盖基线）。
+  `scripts/check-ino.mjs` 以前扫到 0 个 `.js`（`lib/`、`bin/` 都不在，或包被裁过）也打印 OK；
+  现在 exit 1，说清「检查器什么都没查」。
+- 说明：alias 分支不再需要跟着置 `changed` —— 别名是扫描期推导，`#writeCache` 不写、`#load`
+  不恢复、`#dedupeSessions()` 每趟重推，只翻转 alias 没有任何东西要落盘（新增用例把「翻转 +
+  重启」钉住）。
+- 测试：新增 `test/warm-scan.test.js`——空转轮询真的不重建（埋在聚合里的哨兵必须存活）、
+  任何解析都会重建（哨兵被清掉）、新代际胜出、pending 按日志结算、日志缩短/清空/删除不丢账，
+  外加 40 轮 fuzz 每轮比对「增量状态 = 全量重建」。`test/history.test.js` 增加一条结构性回归：
+  继承前缀被切掉后，record 的每个聚合字段都要等于「只有头部的空日志」解析出的那份，不再靠人工
+  维护清理清单（2026-11-30 复审 P1 就是漏了字段）。新增 `test/session-dir-cache.test.js`：追加日志
+  照样看见、新代际照样胜出、记住的名字消失时修列表而不是报错、目录变文件后能恢复、readdir 计数
+  （缓存 2 次/轮 vs 不缓存 5 次/轮），外加「缓存/不缓存」同序列差分 fuzz 对拍。新用例都做过反向
+  验证：把守卫去掉、或把 recount 判据改回「谁 token 多」，它们会失败。
+
+### English
+
+- Performance: a scan that parsed nothing and touched no `alias` / `missing` flag no longer runs
+  `#rebuild()`. The aggregates are a pure function of `records` + `pending`, and `pending` is only
+  pruned against `rec.lastSeq`, which an empty pass cannot move. `#scan` tracks the branches that
+  can change either side in `aggregatesDirty`; `#rebuild` runs only when it is set or on the first
+  scan. Measured on a 400-session tree (baseline and build interleaved, 3 runs, median): worst
+  event-loop block during an idle poll **29.2 → 5.6 ms**, p95 **16.8 → 5.6 ms**; the removed
+  synchronous `#rebuild` is 8–9 ms by itself. Poll wall time is I/O-bound and within noise
+  (median 76.5 → 68.2 ms).
+- Fix (fake diff): the per-copy rule is now `compareCopies()` (log position → the generation the
+  engine serves → the log still exists → bigger → name), shared by `#dedupeSessions()` and
+  `recount()`. recount used to prefer "the copy with more tokens" on a tie, which made the panel say
+  24 and Verify report "diff 22176" for the same data.
+- Performance: a session-directory name cache, validated by `dev:ino:birthtime` plus mtime/ctime and
+  only trusted once the directory stamp is ≥ 2 s old (coarse-mtime filesystems can hide a same-tick
+  creation). Names only — every log is still stat'ed, which is what sees an append. 400 sessions:
+  readdir **402 → 2 per poll**, stat unchanged at 801 (1203 → 803 ops, −33%); same-process A/B wall
+  time 60.6 → 51.0 ms/poll. Failures are never cached, and a remembered name that is gone repairs the
+  list instead of being reported as an unreadable path.
+- Cleanup: the no-op `rec.totals = emptyTotals()` at the end of `#parse` is gone — nothing writes
+  `rec.totals` while folding, so the sum below it is the only producer.
+- Cleanup: one `isPseudoFsPath()` (in `exec.js`) instead of three copies; `#slotsForSave()` no longer
+  builds a second `closed` map next to `mergeRetryMarks()` (and keeps one JSDoc); the "most
+  complete generation wins" comparator is shared by the scan and `recount()`; `pickTempDir()` lost
+  its unused `now`; the installer prints one Windows message and no longer re-imports `createHash`.
+- Hardening: both pretest gates are fail-closed now — `scripts/refcheck.mjs` used to print
+  "OK（无新增）" and exit 0 when `tsc` died without a parsable diagnostic (wrong tsconfig path, a
+  broken tsc, a killed process); it exits 2 with the tsc output, `--update` included.
+  `scripts/check-ino.mjs` used to print OK after scanning zero `.js` files; it exits 1 instead.
+  New `test/pretest-gates.test.js` drives both scripts through a fake `tsc` / fake `lib/`.
+- Note: an alias flip no longer needs `changed` — aliases are derived per scan, never written by
+  `#writeCache`, never restored by `#load`, and re-derived by `#dedupeSessions()`; new coverage
+  pins "flip + restart".
+- Tests: new `test/warm-scan.test.js` (idle poll does no rebuild, any parse does, newer generation
+  wins, pending settles against the log, shrunk/emptied/deleted logs keep their totals, plus a
+  40-round fuzz comparing incremental state against a full rebuild) and a structural regression in
+  `test/history.test.js` for the inherited-prefix cut. Both were verified to fail when the guard
+  they cover is removed.
+
 ## 未发布（2026-12-02）
 
 - 修复（P1）：账本锁的身份换成 `dev:ino + birthtime`（`lockIdOf`）。inode 号会被内核
