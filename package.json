@@ -47,7 +47,7 @@
   },
   "engines": {
     "node": ">=22.19",
-    "dsh": ">=0.2.1-rc.2 <0.3.0-0"
+    "dsh": "^0.3.0-rc.2"
   },
   "scripts": {
     "pretest": "node scripts/refcheck.mjs && node scripts/check-ino.mjs",
