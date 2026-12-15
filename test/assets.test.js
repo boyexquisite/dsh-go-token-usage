@@ -63,15 +63,45 @@ test('prepack cleanup removes both current and legacy usage images', () => {
   }
 })
 
+/**
+ * Parse the JSON document printed by `npm pack --json`.
+ *
+ * npm <= 11 printed a top-level array; npm 12 prints an object keyed by package
+ * name. Prepack scripts may also print plain text lines to stdout around the
+ * document. Try line-aligned slices (start at a line beginning with `{`/`[`,
+ * end where the JSON actually ends) instead of cutting between the first `[`
+ * and the last `]`, which can pick up brackets inside the plain-text lines.
+ */
+function parsePackJson(out) {
+  const lines = out.split(/\r?\n/)
+  const starts = lines
+    .map((line, i) => ({ i, text: line.trimStart() }))
+    .filter(({ text }) => text.startsWith('{') || text.startsWith('['))
+    .map(({ i }) => i)
+  for (const start of starts) {
+    for (let end = lines.length; end > start; end--) {
+      const text = lines.slice(start, end).join('\n').trim()
+      if (!text) continue
+      try {
+        const parsed = JSON.parse(text)
+        if (parsed && typeof parsed === 'object') return parsed
+      } catch {}
+    }
+  }
+  throw new Error(`npm pack --json did not print a JSON document:\n${out}`)
+}
+
 test('npm pack never includes local usage images', () => {
   const before = repoAssets()
   const root = tempPackage()
   try {
     writeFileSync(join(root, 'assets', 'usage-20261112-120000-abc123.png'), Buffer.from('png'))
     const out = execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: root, encoding: 'utf8' })
-    // prepack may print a line before the JSON document
-    const json = out.slice(out.indexOf('['), out.lastIndexOf(']') + 1)
-    const files = JSON.parse(json)[0].files.map((file) => file.path)
+    const json = parsePackJson(out)
+    const entries = Array.isArray(json) ? json : Object.values(json)
+    const entry = entries.find((item) => item && Array.isArray(item.files))
+    assert.ok(entry, `npm pack --json output has no entry with files: ${out}`)
+    const files = entry.files.map((file) => file.path)
     assert.equal(files.some((path) => /assets\/usage-/.test(path)), false, files.join(','))
     assertRepoUntouched(before)
   } finally {
