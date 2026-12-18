@@ -63,6 +63,23 @@ test('an oversized log is skipped visibly instead of being read', async () => {
   }
 })
 
+test('P3-5: a session log symlink pointing outside $DSH_HOME is not followed', async () => {
+  const h = home()
+  const outside = mkdtempSync(join(tmpdir(), 'harden-outside-'))
+  try {
+    const real = join(outside, 'secret.bin')
+    writeFileSync(real, frame([header, call()]))
+    symlinkSync(real, join(h.dir, 'session.v4.jsonl.zstd'))
+    const ledger = new UsageLedger({ home: h.root, now: () => NOW })
+    await ledger.refresh()
+    assert.equal(tokens(ledger), 0)
+    ledger.dispose()
+  } finally {
+    rmSync(h.root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  }
+})
+
 test('a symlink to a huge sparse file is refused by the size cap', async () => {
   const h = home()
   try {
