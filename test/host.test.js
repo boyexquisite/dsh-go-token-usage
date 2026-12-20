@@ -165,7 +165,10 @@ test('abort during image rendering kills the Python child and removes partial ou
     // 2026-11-28: 别写死 /usr/bin/python3——用它在这里实际探测到的解释器，
     // 否则没有该路径的 host 上 abort 测试会莫名跳过/失败。
     const python = resolveExecutable('python3') ?? 'python3'
-    writeFileSync(wrapper, `#!/bin/sh\nif [ "$1" = "-c" ]; then exec ${JSON.stringify(python)} "$@"; fi\nexec ${JSON.stringify(python)} -c 'import os,time; open(os.environ["AUDIT_RENDER_PID"], "w").write(str(os.getpid())); time.sleep(30)' "$@"\n`, { mode: 0o755 })
+    // Publish the pid file atomically: the polling test must never observe the
+    // file after open() but before the pid is flushed. An empty file parses as
+    // pid 0, and process.kill(0, 0) succeeds, producing a false leak report.
+    writeFileSync(wrapper, `#!/bin/sh\nif [ "$1" = "-c" ]; then exec ${JSON.stringify(python)} "$@"; fi\nexec ${JSON.stringify(python)} -c 'import os,time; p=os.environ["AUDIT_RENDER_PID"]; t=p+".tmp"; f=open(t,"w"); f.write(str(os.getpid())); f.close(); os.replace(t,p); time.sleep(30)' "$@"\n`, { mode: 0o755 })
     const indexUrl = new URL('../lib/index.js', import.meta.url).href
     const code = `
       import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -185,7 +188,8 @@ test('abort during image rendering kills the Python child and removes partial ou
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
       if (!ready) throw new Error('renderer did not start');
-      const pid = Number(readFileSync(${JSON.stringify(pidFile)}, 'utf8'));
+      const pid = Number(readFileSync(${JSON.stringify(pidFile)}, 'utf8').trim());
+      if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('renderer pid is not a positive integer');
       controller.abort();
       const effects = await pending;
       if (JSON.stringify(effects) !== '[]') throw new Error('aborted export returned effects');
