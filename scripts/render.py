@@ -22,14 +22,11 @@ ROW_GAP = 12
 RADIUS = 22
 BG = "#FFFFFF"
 INK = "#1B2130"
-# 17-19px regular text needs 4.5:1 against every painted background; #6B7385 was
-# only 4.17-4.40:1, so the PNG was visibly lower contrast than the native panel
-# (which the app auto-corrects). #5C6473 gives >= 5.2:1 on all card colours.
 MUTED = "#5C6473"
 MODELS_BG = "#F4F6FB"
+BAR_BG = "#E4E9F2"
 DIVIDER = "#E4E9F2"
 
-# Android/Termux hosts only ship fonts under these paths, so probe them first.
 FONT_REGULAR = [
     "/system/fonts/NotoSansCJK-Regular.ttc",
     "/system/fonts/NotoSansCJKsc-Regular.otf",
@@ -58,7 +55,6 @@ FONT_BOLD = [
     "C:/Windows/Fonts/msyhbd.ttc",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
-# Test hook: pretend the host has no CJK font (exercises the English fallback).
 FORCE_ASCII = os.environ.get("DSH_TOKEN_USAGE_FORCE_ASCII", "").strip().lower() not in ("", "0", "false")
 
 
@@ -78,14 +74,12 @@ else:
 
 
 def glyph_pixels(font, char):
-    """Rasterise one glyph so two different hanzi can be compared reliably."""
     glyph = Image.new("L", (32, 32), 0)
     ImageDraw.Draw(glyph).text((0, 0), char, font=font, fill=255)
     return glyph.tobytes()
 
 
 def supports_cjk(path):
-    """Whether the chosen font really has CJK glyphs (two different hanzi differ)."""
     if path is None:
         return False
     try:
@@ -109,7 +103,6 @@ def font(size, bold=False):
 
 
 def tint(hex_color, amount=0.10):
-    """Blend a colour into white, like the app's tinted cards."""
     value = hex_color.lstrip("#")
     rgb = tuple(int(value[i : i + 2], 16) for i in (0, 2, 4))
     bg = (255, 255, 255)
@@ -117,7 +110,6 @@ def tint(hex_color, amount=0.10):
 
 
 def safe_text_length(draw, text, fnt):
-    """Pillow raises on multiline text; never let a label abort the whole card."""
     try:
         return draw.textlength(text, font=fnt)
     except Exception:
@@ -126,9 +118,6 @@ def safe_text_length(draw, text, fnt):
 
 
 def fit(draw, text, fnt, max_width):
-    # Control characters/newlines from a model id or provider name must never
-    # reach textlength (it raises "can't measure length of multiline text") or
-    # draw multiple overlapping lines.
     text = " ".join(str(text).split())
     if not text:
         return text
@@ -146,11 +135,10 @@ def fallback_labels(data):
 
 
 def apply_fallback(data, fallback):
-    """Swap the drawn labels to the host-provided English set (no CJK font)."""
     if fallback is None:
         return data
     out = dict(data)
-    for key in ("title", "modelsTitle", "modelCol", "sourceCol", "tokensCol", "footer"):
+    for key in ("title", "clientsTitle", "modelsTitle", "modelCol", "sourceCol", "tokensCol", "footer"):
         value = fallback.get(key)
         if isinstance(value, str) and value:
             out[key] = value
@@ -166,6 +154,15 @@ def apply_fallback(data, fallback):
                     merged[key] = value
         merged_rows.append(merged)
     out["rows"] = merged_rows
+    clients = [dict(client) for client in data.get("clients", [])]
+    fallback_clients = fallback.get("clients") if isinstance(fallback.get("clients"), list) else []
+    for index, client in enumerate(clients):
+        if index < len(fallback_clients) and isinstance(fallback_clients[index], dict):
+            for key in ("name", "status"):
+                value = fallback_clients[index].get(key)
+                if isinstance(value, str) and value:
+                    client[key] = value
+    out["clients"] = clients
     models = [dict(model) for model in data.get("models", [])]
     fallback_models = fallback.get("models") if isinstance(fallback.get("models"), list) else []
     for index, model in enumerate(models):
@@ -181,13 +178,19 @@ def render(data, output):
     if not CJK_OK:
         data = apply_fallback(data, fallback_labels(data))
     rows = data.get("rows", [])
+    clients = data.get("clients", [])
     models = data.get("models", [])
+
+    clients_height = 0
+    if clients:
+        clients_height = 66 + 54 * len(clients) + 18
 
     models_height = 0
     if models:
         models_height = 86 + 46 * len(models) + 20
 
-    height = 150 + len(rows) * (ROW_HEIGHT + ROW_GAP) + 16 + models_height + 64
+    extra_gap = 14 if (clients and models) else 0
+    height = 150 + len(rows) * (ROW_HEIGHT + ROW_GAP) + 16 + clients_height + extra_gap + models_height + 64
     image = Image.new("RGB", (WIDTH, height), BG)
     draw = ImageDraw.Draw(image)
 
@@ -207,7 +210,7 @@ def render(data, output):
     x = MARGIN
     right = WIDTH - MARGIN
 
-    draw.text((x, 42), data.get("title", ""), font=title_font, fill=INK)
+    draw.text((x, 42), fit(draw, data.get("title", ""), title_font, right - x), font=title_font, fill=INK)
     draw.text((x, 94), data.get("subtitle", ""), font=subtitle_font, fill=MUTED)
 
     y = 150
@@ -229,8 +232,44 @@ def render(data, output):
             draw.text((right - pad - safe_text_length(draw, extra, extra_font), y + 62), extra, font=extra_font, fill=MUTED)
         y += ROW_HEIGHT + ROW_GAP
 
-    if models:
+    if clients:
         y += 4
+        card_top = y
+        card_bottom = y + clients_height
+        draw.rounded_rectangle((x, card_top, right, card_bottom), radius=RADIUS, fill=MODELS_BG)
+        pad = 24
+        draw.text((x + pad, y + 18), data.get("clientsTitle", ""), font=section_font, fill=INK)
+        row_y = y + 62
+        bar_left = x + pad
+        bar_right = right - pad
+        bar_width = bar_right - bar_left
+        for client in clients:
+            name = fit(draw, client.get("name", ""), model_font, 220)
+            draw.text((bar_left, row_y), name, font=model_font, fill=INK)
+            pct = str(client.get("percent", "—"))
+            val = str(client.get("value", "—"))
+            right_label = f"{pct} · {val}" if pct != "—" else f"{client.get('status', '—')} · {val}"
+            right_w = safe_text_length(draw, right_label, model_meta_font)
+            draw.text((bar_right - right_w, row_y + 3), right_label, font=model_meta_font, fill=MUTED)
+            bar_y = row_y + 32
+            draw.rounded_rectangle((bar_left, bar_y, bar_right, bar_y + 10), radius=5, fill=BAR_BG)
+            ratio = client.get("ratio", 0)
+            try:
+                ratio = max(0.0, min(1.0, float(ratio)))
+            except Exception:
+                ratio = 0.0
+            if ratio > 0:
+                fill_w = max(10, int(round(bar_width * ratio)))
+                draw.rounded_rectangle(
+                    (bar_left, bar_y, bar_left + fill_w, bar_y + 10),
+                    radius=5,
+                    fill=client.get("color", "#3D6FD6"),
+                )
+            row_y += 54
+        y = card_bottom + (extra_gap if models else 0)
+
+    if models:
+        y += 4 if not clients else 0
         card_top = y
         card_bottom = y + models_height
         draw.rounded_rectangle((x, card_top, right, card_bottom), radius=RADIUS, fill=MODELS_BG)

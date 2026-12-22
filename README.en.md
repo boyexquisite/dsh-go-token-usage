@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-Native token usage for the [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) phone app: a status strip above the composer, a panel in the chat's Plugins tab, a note under every reply, and a generated usage card. The strip also ends with DeepSeek's peak/off-peak tag, and a price-table panel comes with it. Every number comes from this host's own session logs — no network at runtime, no estimates.
+Native multi-client token usage for the [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) phone app: a status strip above the composer, a panel in the chat's Plugins tab, a note under every reply, and a generated usage card. Counts local DSH session logs by default and optionally adds **Codex CLI** and **Antigravity CLI** local history with unified totals, per-client filtering, and client share breakdown. The strip also ends with DeepSeek's peak/off-peak tag, and a price-table panel comes with it. Every number comes from local logs — no network at runtime, no estimates.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg" width="300" alt="The panel in the app's Plugins tab">
@@ -19,7 +19,7 @@ The generated usage card (sample data):
 | Where | What |
 |---|---|
 | Status strip | `Chat 8.8M · today 245M · off-peak` — the tail is DeepSeek's peak/off-peak tag (the icon swaps between coin and warning); tap to open the panel |
-| Panel | All time / this chat / today / last 7 days / last 30 days, hit rate, daily average, days covered, today's models labelled official / relay / subscription |
+| Panel | Client filter `[ All ] [ DSH ] [ Codex ] [ Antigravity ]` (uninstalled clients hidden); all time / client share / this chat (DSH) / today / last 7 days / last 30 days, hit rate, daily average, days covered, today's models labelled official / relay / subscription / Codex / Antigravity |
 | Peak rate panel | Current tier, next switch, and flash / pro prices for input / cache hit / output (CNY in the zh UI, USD in the en UI) |
 | Turn note | Tokens and cache hits of each reply (just tokens when a relay reports no cache counters at all) |
 | Generate image | Draws a portrait card on the host and shows it at the bottom of the panel (a placeholder until you generate it) — screenshot to share (needs `python3` + Pillow) |
@@ -46,7 +46,9 @@ The installer also accepts three subcommands — `bridge` (bridge only), `plugin
 - **Needs the dsh-go bridge**: native surfaces only render on hosts that serve it — the phone's own engine ships it; for a remote host run `npx dsh-go-token-usage install` (the installer downloads the bridge from upstream GitHub). **DSH Remote** connections do not show them.
 - **Re-read after install**: switch hosts in the app (or reopen it). Manifest changes are picked up automatically; changes under `lib/` need an engine restart.
 - **Generate image**: needs `python3` + Pillow and a CJK font on the host (set `DSH_TOKEN_USAGE_PYTHON` to an absolute path if it lives somewhere unusual; like PATH lookups, the override must not be writable by another user, and a relative path is ignored) (Noto CJK / WenQuanYi / Microsoft YaHei / PingFang; with no CJK font at all it automatically draws the English labels instead of tofu). It tells you when Python/Pillow is missing. Drawing is deferred, so a slow render does not lose the tap. The card shows only in the chat that generated it; PNGs stay in the package's `assets/` (latest three kept, and images other chats are still showing are protected). There is no long-press save in the app, so screenshot it.
-- **This host only**: counts this `$DSH_HOME`; other hosts count separately. Subagents count in the windows and total, not in "this chat".
+- **This host only (optional multi-client sources)**: counts this `$DSH_HOME` by default; other hosts count separately. Subagents count in the windows and total, not in "this chat". External sources (**Codex CLI** and **Antigravity CLI**) are **opt-in**: before enabling, the panel discloses the exact read-only paths and lets you enable or dismiss them (or opt in via `DSH_TOKEN_USAGE_SOURCES=all|codex,antigravity` / plugin options). Once enabled, the client filter and client share breakdown appear; "This chat" always keeps DSH session semantics and uninstalled clients are hidden.
+- **Custom directories & environment variables**: Codex defaults to `${CODEX_HOME:-~/.codex}/sessions/**/*.jsonl` (override with `DSH_TOKEN_USAGE_CODEX_DIR`); Antigravity defaults to `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/conversations/*.db` (override with `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR`), opened strictly read-only with WAL compatibility so running clients are unaffected.
+- **Explicit status boundaries**: the panel and share table separate "No data", "Read failed", "Zero", and "Not detected". A corrupt file, unreadable external folder, or host without built-in `node:sqlite` only flags that source and never breaks the plugin.
 - **First run takes a few seconds**: the initial scan of existing sessions takes about 5–10 s depending on log size; numbers appear shortly after. The first cold scan reads each zstd log file whole (decompression itself is streamed), so the memory peak is about the size of the largest single log file (the per-file cap defaults to 128MB).
 - **The panel names data gaps**: unreadable directories show "N dir(s) unreadable — new logs may be missing"; damaged cache records show "N cache record(s) corrupt — history may be incomplete".
 - **Hit rate**: exact when every call reported cache counters; `≈xx%` when only some did (a single relay call no longer blanks the whole number, and a relay is never read as 0%); "—" only when nothing reported them. Unreported reasoning shows "—".
@@ -76,12 +78,15 @@ The installer also accepts three subcommands — `bridge` (bridge only), `plugin
 
 ## Privacy
 
-No account, key or credential is read, and nothing is sent over the network at runtime (the installer downloads the dsh-go bridge once during installation). It only reads the `usage` counters and model names from `$DSH_HOME/sessions` (never message bodies); exported images stay on this host.
+No account, key, OAuth token, or credential is read, and nothing is sent over the network at runtime (the installer downloads the dsh-go bridge once during installation). DSH reads only `usage` counters and model names from `$DSH_HOME/sessions`. External sources are off by default; after opt-in they read only `token_count` counters and model names from `~/.codex/sessions/**/*.jsonl`, and `ModelUsageStats` counters, models, and step timestamps from `~/.gemini/antigravity-cli/conversations/*.db` in strict read-only mode (never chat text). Exported images and the separate external cache (`external-index.json` and `external-config.json`, mode `0600`) stay local.
 
 <details>
 <summary>Details and known limits</summary>
 
-- Totals: `tokens = uncached input + cache reads + cache writes + output`, matching the engine's own token-usage projection; hit rate = cache reads ÷ prompt tokens;
+- Unified totals: every source normalizes to `tokens = uncached input + cache reads + cache writes + output`; hit rate = cache reads ÷ prompt tokens; reasoning tokens stay inside output and are never added twice:
+  - **DSH**: matches the engine's own `tokenUsage` projection;
+  - **Codex CLI**: computes monotonic deltas from `event_msg` (`payload.type = "token_count"`) `total_token_usage` (deduplicating repeated emissions, ignoring compaction context-only echoes, handling cumulative rollbacks and forked/subagent prefixes), splits `cached_input_tokens` out of `input_tokens`, and reads model names from `turn_context`;
+  - **Antigravity CLI**: opens `conversations/*.db` strictly read-only via Node's built-in `node:sqlite` (WAL-safe, zero native deps), decodes Protobuf `ModelUsageStats` in `gen_metadata` (where `cache_read_tokens` is disjoint from uncached `input_tokens`, and `thinking` + `response` are already inside `output_tokens`), maps per-call timestamps from `steps.metadata` via `response_id` with deduplication, and tracks both `.db` and `.db-wal` stamps for incremental rescans;
 - Retried/failed model calls count too (the engine counts them): the last usage sample of that `assistant/attempt` stream; a re-settlement of the same turn+step replaces the previous one, while a settlement after `llm/retry-started` is a new call; compaction summaries are not counted (the engine does not count them either);
 - "This chat" counts the session itself; subagent calls count in the windows and the total;
 - Fork/seed logs skip the inherited prefix (the `session/end-seed` marker), so nothing is counted twice; if the parent's own log is gone from this host, that prefix is not restored;

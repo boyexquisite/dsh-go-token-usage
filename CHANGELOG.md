@@ -1,5 +1,34 @@
 # Changelog / 更新日志
 
+## 未发布（多客户端 Token 统计：DSH + Codex CLI + Antigravity CLI）
+
+### 中文
+
+- 架构：将数据源拆分为独立适配器目录 `lib/sources/`（`dsh.js`、`codex.js`、`antigravity.js`、`common.js`），并在 `lib/tally.js` 定义统一内部事件格式与归一化口径（`input` 未缓存输入、`cacheRead`、`cacheWrite`、`output` 含推理、`reasoning` 推理子集、`total` 不重复累加缓存或推理）。DSH 原有去重、继承前缀跳过、重试槽替换、实时记账与 `index.json`（v11）缓存格式完全不变。
+- 新增 **Codex CLI** 数据源（`lib/sources/codex.js`）：
+  - 支持 `CODEX_HOME`、`DSH_TOKEN_USAGE_CODEX_DIR` 与插件自定义目录，默认读取 `~/.codex/sessions/**/*.jsonl`（流式解析，不读凭据或对话正文）。
+  - 筛选 `event_msg` / `token_count`，基于 `total_token_usage` 做单调差分，处理重复事件、压缩后上下文估算回声、累计值回退、fork/subagent 继承前缀及跨日分桶；从 `turn_context` 提取模型名；正确拆分已包含在 `input_tokens` 内的 `cached_input_tokens`，推理不重复累加。
+- 新增 **Antigravity CLI（反重力）** 数据源（`lib/sources/antigravity.js`）：
+  - 支持 `ANTIGRAVITY_APP_DATA_DIR`、`DSH_TOKEN_USAGE_ANTIGRAVITY_DIR` 与插件自定义目录，默认读取 `~/.gemini/antigravity-cli/conversations/*.db`。
+  - 零重量级依赖，基于 Node 内置 `node:sqlite` 严格只读打开并兼容 WAL 模式（不影响运行中客户端）；增量扫描同时跟踪 `.db` 与 `.db-wal` 的大小与 mtime（避开 WAL 读者自激变动 `ctime` 导致的无效重扫）。
+  - 内置有界纯 JS Protobuf 解析器解码 `gen_metadata` 的 `ModelUsageStats`（`cache_read_tokens` 与未缓存 `input_tokens` 独立，`thinking` 与 `response` 已含在 `output_tokens` 内），通过 `steps.metadata` 按 `response_id` 关联精确调用时间戳实现跨日归属与单库/跨库去重；结合已知模型枚举规范映射与内嵌模型名（兼容未来新模型）。
+- 隐私与增量缓存：
+  - 外部数据源默认为可选功能，首次使用在面板明确告知只读范围，由用户点按开启（或通过 `DSH_TOKEN_USAGE_SOURCES` / 选项启用），开关持久化到 `external-config.json`（`0600`）。
+  - 外部扫描结果独立增量缓存在 `external-index.json`（`0600`，原子写 + 锁 + `.bak`），支持文件删除后保留历史缓存、单源/单文件损坏隔离以及按源核对（Verify）。
+- 界面与导出（`lib/view.js`、`lib/render.js`、`scripts/render.py`、`lib/index.js`）：
+  - 沿用现有 v2 彩色卡片风格，启用外部源后顶部增加 `[ 全部 ] [ DSH ] [ Codex ] [ 反重力 ]` 入口筛选（未安装客户端自动隐藏），在「全部」视图下展示各客户端占比（横向柱状图 + 状态/占比明细表）。
+  - 所有时间窗口、今日模型排行、7 天趋势图、复制统计、核对与 PNG 图片导出均支持按客户端筛选；「本对话」保持原有 DSH 语义；明确区分「没有数据」「读取失败」「确实为零」和「未检测到」。
+- 测试与验证：保留全部 273 条既有测试，新增 `test/source-codex.test.js`、`test/source-antigravity.test.js`、`test/multi-client.test.js`（全部使用合成脱敏数据），并通过本机三端真实数据只读交叉验证与 `check.mjs --load` 体检。
+
+### English
+
+- Architecture: split sources into dedicated adapters under `lib/sources/` (`dsh.js`, `codex.js`, `antigravity.js`, `common.js`) with a unified normalized event model in `lib/tally.js` so cache reads and reasoning tokens are never double-counted. Existing DSH accounting, live tracking, and `index.json` (v11) format remain unchanged.
+- Added **Codex CLI** adapter (`lib/sources/codex.js`): reads `~/.codex/sessions/**/*.jsonl` (honoring `CODEX_HOME`, `DSH_TOKEN_USAGE_CODEX_DIR`, and custom dir options) via streaming JSONL, computes monotonic deltas from `token_count.total_token_usage` (deduplicating repeated events, compaction echoes, rollbacks, forked/subagent prefixes, and cross-day boundaries), separates cached input from `input_tokens`, and reads models from `turn_context`.
+- Added **Antigravity CLI** adapter (`lib/sources/antigravity.js`): reads `~/.gemini/antigravity-cli/conversations/*.db` (honoring `ANTIGRAVITY_APP_DATA_DIR`, `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR`, and custom dir options) strictly read-only via Node's built-in `node:sqlite` (zero native dependencies, WAL-compatible), decodes `gen_metadata` Protobuf `ModelUsageStats`, maps exact per-call timestamps from `steps.metadata` via `response_id` with intra/cross-DB deduplication, and tracks `.db` + `.db-wal` size/mtime for incremental rescans.
+- Privacy & caching: external sources are opt-in with explicit read-scope disclosure on first use, persisted in `external-config.json` (`0600`) with incremental caches in `external-index.json` (`0600`), isolated per-source error handling, and per-source Verify support.
+- UI & export: adds a `[ All ] [ DSH ] [ Codex ] [ Antigravity ]` client filter (hiding uninstalled clients), client share chart & breakdown in the "All" view, filtered windows/models/charts/copy/PNG export, DSH-scoped "This chat", and distinct reporting for no-data, read-failed, true-zero, and not-detected states.
+- Tests & verification: kept all 273 existing tests, added synthetic sanitized test suites (`test/source-codex.test.js`, `test/source-antigravity.test.js`, `test/multi-client.test.js`), passed `npm test` (including pretest checks) and `check.mjs --load`, and cross-verified read-only against local host data.
+
 ## 未发布（2026-12-12 全量审计）
 
 ### 中文
