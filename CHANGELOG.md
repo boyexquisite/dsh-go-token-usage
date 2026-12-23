@@ -436,3 +436,27 @@
 ### English
 
 - First public release: status strip, panel, per-turn notes, usage card export, Verify and copy summary.
+
+## 未发布（2026-12-23 上游仓库消失）
+
+### 中文
+
+- 背景：GitHub 账号 `ccch1mneyyy`（仓库 `dsh-Go`、`dsh-go-market`）现一律 404，安装器默认的桥接下载地址失效；pin 的 commit `c36fe8c`（桥接 0.4.0）在现存镜像里找不到逐字节一致的副本（扫了 21 个还留着 `runtime/bridge/dsh-go-bridge` 的仓库，逐文件 SHA-256 全部对不上）。**没有为此放宽哈希表**——那等于把「任意 fork 的桥接」装进有 root 权限的远程主机。
+- 新增 `--bridge-from <目录>`：从本机已有的桥接目录取文件，仍然逐文件比对 pin 的 SHA-256，不一致整批拒绝；有本地加固的副本会被明确拒绝并说明原因。取文件与换入共用同一条 staging 路径（半个目录永远不会看起来像装好了），换入前照旧备份旧桥接、失败还原。
+- 新增 `DSH_GO_BRIDGE_REPO=<owner/repo>`：换镜像下载，同样按内容验哈希（镜像只有真的存着 pin 的字节才能装成功）。仓库名按 `owner/repo` 严格校验后才拼进 URL。
+- 上游 404/410 不再重试三次：直接 `BridgeGoneError` 失败并打印三条出路（本机已有桥接、镜像、手机自带），省掉 2.4 秒无意义等待。其余网络错误的重试与退避不变。
+- 顶层 await 包进 try/catch：失败只打印可操作的那一句，不再甩未捕获异常的栈。
+- 测试：`test/installer.test.js` 新增 5 条（404 快速失败且给出路、`--bridge-from` 拒绝非 pin 字节、`--bridge-from` 完整换入并备份旧目录、`--bridge-from` 参数校验、畸形 `DSH_GO_BRIDGE_REPO` 被拒），`npm test` 287 → 292 条，286 → 291 通过 + 1 跳过（与改动前同为那条需要非 root 的 setpriv 用例）。
+- README（中英）与 `--help` 同步：说明上游消失、三条取法、以及哈希校验没有放宽。
+- 本机现状不受影响：`~/.dsh-go` 里装着 2.3.0 的 agent-host，桥接 0.4.0 已在盘上（含 2026-12-14 的 request-admission 加固），不需要重装。
+
+### English
+
+- Context: the GitHub account `ccch1mneyyy` (repos `dsh-Go`, `dsh-go-market`) now answers 404 everywhere, so the installer's default bridge download is dead; the pinned commit `c36fe8c` (bridge 0.4.0) is not byte-identical in any surviving mirror (21 repositories still carrying `runtime/bridge/dsh-go-bridge` were checked file by file). The hash manifest was **not** relaxed — doing so would install an arbitrary fork's bridge onto rooted remote hosts.
+- Added `--bridge-from <dir>`: take the bridge from a directory already on this machine, still verifying every file against the pinned SHA-256 and rejecting the whole copy on a mismatch; locally hardened copies are refused with the reason spelled out. Copy and download share one staging path (a half-written tree never looks installed), keep the timestamped backup, and restore on a failed swap.
+- Added `DSH_GO_BRIDGE_REPO=<owner/repo>`: download from a mirror, still verified by content, so it only works if the mirror really holds the pinned bytes. The value is validated as `owner/repo` before it is pasted into a URL.
+- A 404/410 is no longer retried three times: it fails immediately with the three ways out instead of burning 2.4 s. Other network errors keep the retry and backoff.
+- Top-level await is wrapped in try/catch: a failure prints the actionable sentence only, without an uncaught-exception stack.
+- Tests: 5 new cases in `test/installer.test.js` (fast 404 with the way out, `--bridge-from` rejecting non-pinned bytes, a complete `--bridge-from` install with backup, argument validation, malformed `DSH_GO_BRIDGE_REPO`); `npm test` 287 → 292, 286 → 291 passing with the same single pre-existing skip.
+- README (zh/en) and `--help` updated to state that upstream is gone, the three ways to get the bridge, and that verification was not weakened.
+- Nothing on this host changes: `~/.dsh-go` runs agent-host 2.3.0 with bridge 0.4.0 already on disk (including the 2026-12-14 request-admission hardening), so no reinstall is needed.
