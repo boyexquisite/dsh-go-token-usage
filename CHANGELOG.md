@@ -437,7 +437,9 @@
 
 - First public release: status strip, panel, per-turn notes, usage card export, Verify and copy summary.
 
-## 0.3.6（2026-12-23 上游仓库消失）
+## 0.3.6
+
+2026-12-23 · 上游仓库消失后的桥接取法
 
 ### 中文
 
