@@ -64,6 +64,12 @@ jobs:
             echo "::error title=NPM_TOKEN missing::Repository secret NPM_TOKEN is not configured; refusing to run the release job when npm publish is impossible." >&2
             exit 1
           fi
+      - name: Install devDependencies (typescript for the reference check)
+        run: |
+          # pretest 是 tsc --checkJs 的引用体检，需要 devDependencies 里的 typescript。
+          # 不装的话 npm test 会在 pretest 以退出码 2 结束：0.3.5 之后 pretest 才加上，
+          # 这条 publish 一直没跟着改成先安装，0.3.6 首次发布即挂在这里。
+          npm install --no-audit --no-fund
       - name: Test
         run: |
           # render tests draw a real PNG unless Pillow is missing

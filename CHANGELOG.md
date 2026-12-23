@@ -437,6 +437,14 @@
 
 - First public release: status strip, panel, per-turn notes, usage card export, Verify and copy summary.
 
+## 0.3.7
+
+2026-12-23 · publish 流水线补上依赖安装
+
+- 修复：`.github/workflows/publish.yml` 的 Test 步骤前没装 devDependencies。0.3.5 之后 `pretest` 加了 `tsc --checkJs` 引用体检（需要 `typescript`），`ci.yml` 跟着改了，`publish.yml` 漏了——所以 0.3.6 的 tag 推出去了，Test 却以 `找不到 node_modules/.bin/tsc` 退出码 2 挂掉，什么都没发到 npm。补上 `npm install --no-audit --no-fund`。
+- 新增 `test/workflows.test.js`：凡是跑 `npm test` 的 workflow 必须先装依赖；`publish.yml` 的测试必须在 publish 之前，且只由 `v*` tag 触发、不挂 `workflow_dispatch`。拿旧版 `publish.yml` 验证过这条测试会红（报「runs npm test without installing dependencies first」），不是写完就算。
+- 说明：`v0.3.6` 这个 tag 保留在仓库里作为这次失败记录，它没有对应的 npm 版本；装 0.3.6 会 404，请用 0.3.7。
+
 ## 0.3.6
 
 2026-12-23 · 上游仓库消失后的桥接取法
