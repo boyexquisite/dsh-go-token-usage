@@ -528,7 +528,8 @@ test('--from a pseudo filesystem directory fails fast', () => {
   }
 })
 
-// ── upstream is gone (2026-12-23): fail with a way out, not a retry loop ────
+// ── upstream unreachable (a 404 was live for ~12h on 2026-12-23): fail with a way
+// ── out instead of retrying a dead host three times ─────────────────────────
 
 const GONE_STUB = `globalThis.fetch = async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) })
 `
