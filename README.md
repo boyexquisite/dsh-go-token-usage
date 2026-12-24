@@ -39,7 +39,7 @@ dsh plugin --profile web add dsh-go-token-usage
 
 远程主机（服务器 / PC）请用上面的安装器，或在直接装插件前先装好 dsh-go 桥接，否则没有原生界面。重新运行安装命令即可升级已装的旧版本；`--force` 强制重装。装完在 App 里切一下主机（或重开 App），让它重读插件清单。
 
-安装器还支持三个子命令：`bridge`（只装桥接）、`plugin`（只装插件）、`status`（查看已装内容）；常用参数有 `--profile <名>`、`--from <npm spec/tarball/目录>`、`--bridge-from <桥接目录>`、`--no-bridge`、`--force`、`--dry-run`（只打印计划）。**`--force` 会覆盖已装文件（包括本机对桥接做过的本地加固），非必要不要用**；但重装桥接前会先把旧桥接备份到 `<桥接目录>.bak-<时间戳>` 并列出与 pin 不同的文件，换入失败会还原。手机本机引擎（存在 `/etc/dsh-app/runtime.json`）自带的内置桥接不会被 `--force` 替换。
+安装器还支持三个子命令：`bridge`（只装桥接）、`plugin`（只装插件）、`status`（查看已装内容）；常用参数有 `--profile <名>`、`--from <npm spec/tarball/目录>`、`--no-bridge`、`--force`、`--dry-run`（只打印计划）。**`--force` 会覆盖已装文件（包括本机对桥接做过的本地加固），非必要不要用**；但重装桥接前会先把旧桥接备份到 `<桥接目录>.bak-<时间戳>` 并列出与 pin 不同的文件，换入失败会还原。手机本机引擎（存在 `/etc/dsh-app/runtime.json`）自带的内置桥接不会被 `--force` 替换。
 
 ## 注意事项
 

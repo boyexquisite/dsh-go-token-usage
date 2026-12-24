@@ -67,8 +67,8 @@ jobs:
       - name: Install devDependencies (typescript for the reference check)
         run: |
           # pretest 是 tsc --checkJs 的引用体检，需要 devDependencies 里的 typescript。
-          # 不装的话 npm test 会在 pretest 以退出码 2 结束：0.3.5 之后 pretest 才加上，
-          # 这条 publish 一直没跟着改成先安装，0.3.6 首次发布即挂在这里。
+          # 不装的话 npm test 会在 pretest 以退出码 2 结束（ci.yml 早已补上这一步，
+          # 这条 publish 曾漏掉，导致一次发布在 Test 阶段直接失败）。
           npm install --no-audit --no-fund
       - name: Test
         run: |

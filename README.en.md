@@ -39,7 +39,7 @@ dsh plugin --profile web add dsh-go-token-usage
 
 On a remote host (server / PC) prefer the installer above, or install the dsh-go bridge first — without it the native surfaces are not rendered. Re-running the installer upgrades an older install; `--force` reinstalls. Then switch hosts (or reopen the app) once so it re-reads the plugin inventory.
 
-The installer also accepts three subcommands — `bridge` (bridge only), `plugin` (plugin only), `status` (show what is installed) — and the flags `--profile <name>`, `--from <npm spec/tarball/dir>`, `--bridge-from <dir>`, `--no-bridge`, `--force`, `--dry-run` (print the plan only). **`--force` overwrites installed files (including local hardening applied to the bridge), so avoid it unless you really need it** — before reinstalling the bridge it backs the old one up to `<bridgeDir>.bak-<timestamp>`, lists files that differ from the pin, and restores it if the swap fails. The phone engine's built-in bridge (when `/etc/dsh-app/runtime.json` exists) is never replaced by `--force`.
+The installer also accepts three subcommands — `bridge` (bridge only), `plugin` (plugin only), `status` (show what is installed) — and the flags `--profile <name>`, `--from <npm spec/tarball/dir>`, `--no-bridge`, `--force`, `--dry-run` (print the plan only). **`--force` overwrites installed files (including local hardening applied to the bridge), so avoid it unless you really need it** — before reinstalling the bridge it backs the old one up to `<bridgeDir>.bak-<timestamp>`, lists files that differ from the pin, and restores it if the swap fails. The phone engine's built-in bridge (when `/etc/dsh-app/runtime.json` exists) is never replaced by `--force`.
 
 ## Notes
 

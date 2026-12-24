@@ -1,11 +1,10 @@
 // Every workflow that runs `npm test` must install devDependencies first.
 //
-// 2026-12-23: pretest became a `tsc --checkJs` reference gate, which needs the
-// `typescript` devDependency. ci.yml was updated for it; publish.yml was not, so
-// the 0.3.6 release died in its Test step with "找不到 node_modules/.bin/tsc"
-// before anything reached npm — the tag existed, the package did not. The rule
-// is cheap to state and cheaper to check than to rediscover from a failed
-// release, so it lives here rather than in a comment.
+// pretest is a `tsc --checkJs` reference gate, which needs the `typescript`
+// devDependency. ci.yml installs it; publish.yml once did not, so a release died
+// in its Test step with "找不到 node_modules/.bin/tsc" and nothing reached npm.
+// The rule is cheap to state and cheaper to check than to rediscover from a
+// failed release, so it lives here rather than in a comment.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'

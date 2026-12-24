@@ -8,16 +8,8 @@
 //
 // Why the bridge: dsh-go draws the native strip / panel / turn notes only on hosts
 // that serve /dsh-go/v1/*. The phone app's own engine ships it; a remote host
-// (server, PC) has to install it once. This script fetches it from the upstream
-// dsh-Go repository at a pinned commit — nothing is redistributed here.
-//
-// Two fallbacks exist for the case where the upstream repository is unreachable
-// (it answered 404 for about half a day on 2026-12-23, then came back):
-//   --bridge-from <dir>      copy a bridge that is already on this machine
-//   DSH_GO_BRIDGE_REPO=…     a mirror that serves the same bytes
-// Both keep verifying the per-file SHA-256 above: verification is by content,
-// not by repository, so neither path weakens the pin. A plain 404 fails at once
-// and names these options instead of retrying a dead host three times.
+// (server, PC) has to install it once. This script fetches it straight from the
+// upstream dsh-Go repository at a pinned commit — nothing is redistributed here.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -32,9 +24,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
 // Upstream dsh-Go bridge, protocol v1 (package dsh-go-bridge 0.4.0). Pinned so a
 // future upstream change cannot silently break installs; override with DSH_GO_BRIDGE_REF.
-// DSH_GO_BRIDGE_REPO points at a mirror: the per-file SHA-256 below is checked by
-// content, so another repository only works if it really serves the pinned bytes.
-const BRIDGE_REPO = process.env.DSH_GO_BRIDGE_REPO || 'ccch1mneyyy/dsh-Go'
+const BRIDGE_REPO = 'ccch1mneyyy/dsh-Go'
 const BRIDGE_PINNED = 'c36fe8c1a8bc82ef08aae89023aea226117386ba'
 const BRIDGE_REF = process.env.DSH_GO_BRIDGE_REF || BRIDGE_PINNED
 const BRIDGE_SRC = 'runtime/bridge/dsh-go-bridge'
@@ -118,7 +108,7 @@ const BRIDGE_SHA256 = {
 // instead of silently starting an install.
 const COMMANDS = new Set(['install', 'bridge', 'plugin', 'status', 'help'])
 const BOOL_FLAGS = new Set(['help', 'version', 'no-bridge', 'force', 'dry-run'])
-const VALUE_FLAGS = new Set(['profile', 'from', 'bridge-from'])
+const VALUE_FLAGS = new Set(['profile', 'from'])
 function parseArgs(raw) {
   const parsed = { command: 'install', flags: new Set(), values: new Map() }
   for (let i = 0; i < raw.length; i += 1) {
@@ -188,9 +178,8 @@ if (flag('help') || command === 'help') {
 
 Usage:
   npx ${OWN.name} install [--profile web] [--no-bridge] [--from <spec>]
-                        [--bridge-from <dir>]
                         (an older install is upgraded automatically)
-  npx ${OWN.name} bridge  [--profile web] [--force] [--bridge-from <dir>]
+  npx ${OWN.name} bridge  [--profile web] [--force]
   npx ${OWN.name} plugin  [--profile web] [--from <spec>]
   npx ${OWN.name} status  [--profile web]
 
@@ -199,20 +188,10 @@ Options:
   --profile <name>  DSH profile to install into (default: web, which dsh-go uses)
   --from <spec>     install the plugin from an npm spec / tarball / directory instead
                     of the published package name
-  --bridge-from <dir>  take the bridge from a directory already on this machine
-                    instead of downloading it (every file is still checked against
-                    the pinned SHA-256; use it when the upstream repo is unreachable)
   --no-bridge       skip the bridge step
   --force           reinstall even when already present (also upgrades); a
                     bridge reinstall backs the old bridge up first
   --dry-run         print the plan without downloading or writing anything
-
-Environment:
-  DSH_GO_BRIDGE_REPO=<owner/repo>  download the pinned bytes from a mirror on
-                    GitHub instead of the upstream repo (still hash-checked, so a
-                    mirror only works if it really holds the same files)
-  DSH_GO_BRIDGE_REF=<sha>          use another commit; skips the per-file check and
-                    requires DSH_GO_BRIDGE_ALLOW_UNPINNED=1
 
 The status strip, panel and turn notes appear only on hosts that serve the
 dsh-go bridge: the phone app's built-in engine has it, a remote host needs it
@@ -233,28 +212,8 @@ if (fromSpec !== undefined && fromSpec.startsWith('-')) {
   console.error('--from 的值不能以 - 开头')
   process.exit(2)
 }
-const bridgeFromDir = value('bridge-from', undefined)
-if (bridgeFromDir !== undefined) {
-  if (bridgeFromDir.startsWith('-')) {
-    console.error('--bridge-from 的值不能以 - 开头')
-    process.exit(2)
-  }
-  if (isPseudoFsPath(bridgeFromDir)) {
-    console.error(`--bridge-from 不能指向 /proc、/sys 或 /dev（${bridgeFromDir}）`)
-    process.exit(2)
-  }
-  if (!existsSync(bridgeFromDir)) {
-    console.error(`--bridge-from 的目录不存在：${bridgeFromDir}`)
-    process.exit(2)
-  }
-}
 if (process.env.DSH_GO_BRIDGE_REF !== undefined && !/^[0-9a-f]{40}$/i.test(process.env.DSH_GO_BRIDGE_REF)) {
   console.error('DSH_GO_BRIDGE_REF 必须是 40 位 commit SHA')
-  process.exit(2)
-}
-// 镜像仓库名会直接拼进 URL：只放行 owner/repo 这两种 GitHub 命名。
-if (process.env.DSH_GO_BRIDGE_REPO !== undefined && !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(process.env.DSH_GO_BRIDGE_REPO)) {
-  console.error('DSH_GO_BRIDGE_REPO 必须是 owner/repo 形式')
   process.exit(2)
 }
 // 2026-11-27：自定义 ref 会整体跳过逐文件 SHA256，等于把任意 fork commit 装进
@@ -384,30 +343,12 @@ function run(cmd, cmdArgs) {
 
 // ── bridge ──────────────────────────────────────────────────────────────────
 
-/**
- * 2026-12-23：上游账号已经不在了（每个 URL 都 404）。404 不是网络抖动，重试三次只是
- * 让人多等 2.4 秒再看到同样的失败，所以单独认出来，直接给可操作的出路。
- */
-class BridgeGoneError extends Error {
-  constructor(file, status) {
-    super(`上游 ${BRIDGE_REPO} 已不存在（${file}：HTTP ${status}）`)
-    this.name = 'BridgeGoneError'
-  }
-}
-
-const BRIDGE_GONE_HINT = `拿不到 ${BRIDGE_REPO}@${BRIDGE_REF.slice(0, 7)} 的桥接文件（HTTP 404：仓库或这个 commit 不在了，或被临时限制访问）。三条出路：
-  1) 本机已经装过桥接：npx ${OWN.name} bridge --bridge-from <已有桥接目录>（逐文件比对 SHA-256 后才换入）
-  2) 换一份存着同样字节的镜像：DSH_GO_BRIDGE_REPO=<owner/repo> npx ${OWN.name} bridge
-  3) 稍后重试；手机本机引擎自带桥接，不需要安装器`
-
 async function fetchBridgeFile(file) {
   const url = `https://raw.githubusercontent.com/${BRIDGE_REPO}/${BRIDGE_REF}/${BRIDGE_SRC}/${file}`
   let lastError
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
       const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(15_000) })
-      // 404/410 = 仓库或 commit 不在了，重试无意义
-      if (res.status === 404 || res.status === 410) throw new BridgeGoneError(file, res.status)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const body = Buffer.from(await res.arrayBuffer())
       if (body.length === 0) throw new Error('空文件')
@@ -419,7 +360,6 @@ async function fetchBridgeFile(file) {
       }
       return body
     } catch (error) {
-      if (error instanceof BridgeGoneError) throw error
       lastError = error
       await new Promise((resolve) => setTimeout(resolve, 400 * attempt))
     }
@@ -427,41 +367,25 @@ async function fetchBridgeFile(file) {
   throw new Error(`下载 ${file} 失败（${lastError.message}）`)
 }
 
-/** 从本机已有的桥接目录取文件；同样逐文件对 pin 验哈希，验不过就整批拒绝。 */
-async function readBridgeFileFrom(dir, file) {
-  const path = join(dir, file)
-  let body
-  try {
-    body = await readFile(path)
-  } catch (error) {
-    throw new Error(`--bridge-from 里缺 ${file}（${error.code ?? error.message}）`)
-  }
-  if (body.length === 0) throw new Error(`--bridge-from 里的 ${file} 是空文件`)
-  if (BRIDGE_REF === BRIDGE_PINNED) {
-    const got = createHash('sha256').update(body).digest('hex')
-    const want = BRIDGE_SHA256[file]
-    if (want === undefined) throw new Error(`没有 ${file} 的哈希，拒绝安装`)
-    if (got !== want) throw new Error(`--bridge-from 的 ${file} 与 pin 不同（期望 ${want.slice(0, 12)}…，实际 ${got.slice(0, 12)}…）`)
-  }
-  return body
-}
-
-/** 把一批文件写进 staging 再整体换入；下载与本地拷贝共用这一段。 */
-async function stageBridge(readOne, describe) {
+async function downloadBridge() {
+  console.log(`→ 从上游 ${BRIDGE_REPO}@${BRIDGE_REF.slice(0, 7)} 下载 dsh-go 桥接…`)
+  if (BRIDGE_REF !== BRIDGE_PINNED) console.log('· 自定义 BRIDGE_REF：跳过文件哈希校验')
+  // Download into a staging directory and only swap it in once every file is
+  // there: a half-finished download must never look installed.
   const stage = `${bridgeDir}.partial-${process.pid}`
   await rm(stage, { recursive: true, force: true })
   try {
     for (const [index, file] of BRIDGE_FILES.entries()) {
-      const body = await readOne(file)
+      const body = await fetchBridgeFile(file)
       const target = join(stage, file)
       await mkdir(dirname(target), { recursive: true })
       await writeFile(target, body)
       if ((index + 1) % 8 === 0) console.log(`  ${index + 1}/${BRIDGE_FILES.length}`)
     }
     const pkg = JSON.parse(await readFile(join(stage, 'package.json'), 'utf8'))
-    if (pkg.name !== 'dsh-go-bridge') throw new Error(`${describe}的内容不是 dsh-go-bridge（name=${pkg.name}）`)
+    if (pkg.name !== 'dsh-go-bridge') throw new Error(`下载内容不是 dsh-go-bridge（name=${pkg.name}）`)
     const missing = BRIDGE_FILES.filter((file) => !existsSync(join(stage, file)))
-    if (missing.length > 0) throw new Error(`${describe}不完整：缺 ${missing.join(', ')}`)
+    if (missing.length > 0) throw new Error(`下载不完整：缺 ${missing.join(', ')}`)
     await mkdir(pluginsDir, { recursive: true })
     // Keep the old bridge (local hardening, hand edits) before swapping in the
     // pinned files; a failed swap puts it back.
@@ -476,28 +400,7 @@ async function stageBridge(readOne, describe) {
     console.log(`  ${BRIDGE_FILES.length}/${BRIDGE_FILES.length} 完成`)
   } catch (error) {
     await rm(stage, { recursive: true, force: true })
-    throw error
-  }
-}
-
-async function downloadBridge() {
-  console.log(`→ 从 ${BRIDGE_REPO}@${BRIDGE_REF.slice(0, 7)} 下载 dsh-go 桥接…`)
-  if (BRIDGE_REF !== BRIDGE_PINNED) console.log('· 自定义 BRIDGE_REF：跳过文件哈希校验')
-  try {
-    await stageBridge(fetchBridgeFile, '下载')
-  } catch (error) {
-    if (error instanceof BridgeGoneError) throw new Error(`${error.message}\n\n${BRIDGE_GONE_HINT}`)
-    throw new Error(`${error.message}。网络不通时可先在别处拷一份 dsh-go-bridge 到 ${bridgeDir}，或用 --bridge-from <目录>`)
-  }
-}
-
-async function copyBridgeFrom(dir) {
-  console.log(`→ 从本机目录 ${dir} 取 dsh-go 桥接（逐文件比对 pin 的 SHA-256）…`)
-  if (BRIDGE_REF !== BRIDGE_PINNED) console.log('· 自定义 BRIDGE_REF：跳过文件哈希校验')
-  try {
-    await stageBridge((file) => readBridgeFileFrom(dir, file), '本地目录')
-  } catch (error) {
-    throw new Error(`${error.message}。--bridge-from 只接受与 pin 逐字节一致的桥接；有本地加固的副本会被拒绝（先用 --force 重装一份原版，或直接用现有桥接）`)
+    throw new Error(`${error.message}。网络不通时可先在别处拷一份 dsh-go-bridge 到 ${bridgeDir}`)
   }
 }
 
@@ -522,15 +425,13 @@ async function ensureBridge() {
     console.log('· 这是 dsh-go 手机本机引擎，桥接自带，跳过（--force 也不会替换内置桥接）')
     return
   }
-  // --bridge-from 是「从本机目录重装」的明确要求，与 --from 一样自带强制语义。
-  const force = flag('force') || bridgeFromDir !== undefined
   const registered = deps()['dsh-go-bridge'] !== undefined
   const complete = bridgeComplete()
-  if (complete && registered && !force) {
+  if (complete && registered && !flag('force')) {
     console.log('· 桥接已装，跳过')
     return
   }
-  if (complete && !force) {
+  if (complete && !flag('force')) {
     console.log('→ 桥接文件已就位，补充注册到 profile')
     run('dsh', ['plugin', '--profile', profile, 'add', bridgeDir])
     return
@@ -551,17 +452,12 @@ async function ensureBridge() {
     }
   }
   if (flag('dry-run')) {
-    if (bridgeFromDir !== undefined) {
-      console.log(`[dry-run] copy ${BRIDGE_FILES.length} files from ${bridgeFromDir} → ${bridgeDir} (SHA-256 checked against the pin)`)
-    } else {
-      console.log(`[dry-run] download ${BRIDGE_FILES.length} files from ${BRIDGE_REPO}@${BRIDGE_REF.slice(0, 7)} → ${bridgeDir}`)
-    }
+    console.log(`[dry-run] download ${BRIDGE_FILES.length} files from ${BRIDGE_REPO}@${BRIDGE_REF.slice(0, 7)} → ${bridgeDir}`)
     if (health.present) console.log(`[dry-run] backup ${bridgeDir} → ${bridgeDir}.bak-<timestamp> before replacing it`)
     run('dsh', ['plugin', '--profile', profile, 'add', bridgeDir])
     return
   }
-  if (bridgeFromDir !== undefined) await copyBridgeFrom(bridgeFromDir)
-  else await downloadBridge()
+  await downloadBridge()
   run('dsh', ['plugin', '--profile', profile, 'add', bridgeDir])
 }
 
@@ -695,15 +591,8 @@ if (command === 'status') {
 
 if (flag('dry-run')) console.log('· dry-run：只打印计划，不检查也不执行 dsh / pnpm')
 else requireEnv()
-// 失败时只打印可操作的那一句，不甩栈：安装器要给人看的是「接下来怎么办」，
-// 尤其是上游仓库已经不在了这种情况（见 BRIDGE_GONE_HINT）。
-try {
-  if (command === 'install' || command === 'bridge') await ensureBridge()
-  if (command === 'install' || command === 'plugin') await ensurePlugin()
-} catch (error) {
-  console.error(`\n${error instanceof Error ? error.message : String(error)}`)
-  process.exit(1)
-}
+if (command === 'install' || command === 'bridge') await ensureBridge()
+if (command === 'install' || command === 'plugin') await ensurePlugin()
 
 if (flag('dry-run')) {
   console.log(`
