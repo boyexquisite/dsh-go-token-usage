@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 中文
 
-给 dsh-go 手机 App 的原生多客户端 Token 用量插件（上游 `ccch1mneyyy/dsh-Go` 已于 2026-12-23 从 GitHub 消失，本仓库照常可用）：输入框上方的状态条、对话「插件」页签里的面板、每条回复的用量脚注，还能生成一张用量卡片。默认统计本机 DSH 会话日志，并可选开启 **Codex CLI** 与 **Antigravity CLI（反重力）** 本机历史用量统计，支持统一汇总、按客户端筛选与各客户端占比。状态条尾部还会跟一个 DeepSeek 峰谷价标签，点开有价目表。数字全部来自本机会话记录，运行时不联网、不估算。
+给 [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) 手机 App 的原生多客户端 Token 用量插件：输入框上方的状态条、对话「插件」页签里的面板、每条回复的用量脚注，还能生成一张用量卡片。默认统计本机 DSH 会话日志，并可选开启 **Codex CLI** 与 **Antigravity CLI（反重力）** 本机历史用量统计，支持统一汇总、按客户端筛选与各客户端占比。状态条尾部还会跟一个 DeepSeek 峰谷价标签，点开有价目表。数字全部来自本机会话记录，运行时不联网、不估算。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg" width="300" alt="在 dsh-go App 侧栏「插件」页签里的实际样子">
@@ -43,7 +43,7 @@ dsh plugin --profile web add dsh-go-token-usage
 
 ## 注意事项
 
-- **需要 dsh-go 桥接**：原生界面只在带桥接的主机上显示——手机本机引擎自带；远程主机用 `npx dsh-go-token-usage install` 装（默认从上游 GitHub 下载，上游下线后用 `--bridge-from` 或 `DSH_GO_BRIDGE_REPO`，见文末）。经 **DSH Remote** 连接时不显示。
+- **需要 dsh-go 桥接**：原生界面只在带桥接的主机上显示——手机本机引擎自带；远程主机用 `npx dsh-go-token-usage install` 装（会从上游 GitHub 下载桥接）。经 **DSH Remote** 连接时不显示。
 - **装完要重读**：在 App 里切一下主机（或重开 App）；之后改清单（`package.json`）自动生效，改 `lib/` 里的代码要重启引擎。
 - **生成图片**：主机需要 `python3` + Pillow 和一个中文字体（Noto CJK / 文泉驿 / 微软雅黑 / PingFang 任一；完全找不到中文字体时会自动改用英文标签出图，不会显示方块）；没有 Python/Pillow 会提示；python 在非常规位置时可用 `DSH_TOKEN_USAGE_PYTHON=<绝对路径>` 指定（覆盖值和 PATH 里的同名程序一样要过所有者/祖先可写检查：不是绝对路径、或被第三方可替换的解释器不会被采用）；出图走延后效果，慢一点也不会丢点按。图片只显示在生成它的对话里，文件留在本机插件包 `assets/`（最近 3 张，且不会删掉其它对话正在显示的图），App 里不能长按保存，截图分享。
 - **只算本机（支持多客户端可选接入）**：默认只统计本机 `$DSH_HOME` 的 DSH 会话，换主机各算各的；子智能体计入「窗口 / 累计」，不计入「本对话」。外部数据源（**Codex CLI** 和 **Antigravity CLI**）为**可选功能**：首次开启前会在面板底部明确告知只读扫描路径，需手动点按开启（或通过环境变量 `DSH_TOKEN_USAGE_SOURCES=all|codex,antigravity` / 插件配置开启）；开启后顶部出现客户端筛选与各客户端占比，「本对话」仍保持当前 DSH 会话语义，未安装的客户端自动隐藏。
@@ -67,11 +67,6 @@ dsh plugin --profile web add dsh-go-token-usage
 - **root**：插件只读写 `$DSH_HOME` 下的会话日志与缓存，不联网、不读凭据；缓存文件权限 `0600`、目录 `0700`。以 root 跑安装器时会提示：确保 DSH 引擎用同一用户运行，否则它可能读不到刚装的文件。
 - **无线调试 / ADB**：用 `adb shell` 或 root shell 装插件时，文件 owner 可能不是 App 引擎用户；请在引擎同一用户下执行 `dsh plugin --profile web add …`。插件不监听端口、不暴露服务。
 - **安装器供应链**：桥接按 pinned commit 下载并逐文件校验 SHA-256；`DSH_GO_BRIDGE_REF` 自定义 ref 会跳过校验并明确提示；`dsh`/`pnpm` 也只从安全的 PATH 目录解析（跳过 world-writable 目录）。
-- **上游已下线（2026-12-23）**：GitHub 账号 `ccch1mneyyy`（仓库 `dsh-Go`、`dsh-go-market`）现在一律 404，安装器默认的下载地址因此失效，pin 的 commit `c36fe8c`（桥接 0.4.0）在现存镜像里也找不到逐字节一致的副本。哈希表没有为了「能装上」而放宽，改成了三条出路：
-  - `--bridge-from <目录>`：从本机已有的桥接目录取文件，仍逐文件比对 pin 的 SHA-256，不一致整批拒绝（有本地加固的副本会被拒绝）；
-  - `DSH_GO_BRIDGE_REPO=<owner/repo>`：换一个仍存着 pin 版本字节的镜像，校验按内容进行，镜像对不上照样拒绝；
-  - 手机本机引擎自带桥接，本来就不需要安装。
-  另外 404 不再重试三次，会直接报错并给出上面这些出路。
 - **异常/恶意文件**：会话路径若是 FIFO、设备、超大文件或指向它们的符号链接会被安全跳过（单日志 128MB、单行 32MB、缓存 64MB 上限），不会卡住引擎或吃爆内存；跳过原因会在面板提示。
 - **只读文件系统 / 权限不足**：会话读得到就照常统计；缓存写不进去只会变慢（每次重新扫描），面板仍可用。缓存被另一个进程占着时是**异步等锁**（最多 1.5 秒，不卡面板），等不到就等下一次写入。
 - **root 与 App uid 混用**：换用户后缓存读写权限不一致时，面板提示「缓存读写用户不一致，历史可能不全」，并且**不会覆盖**对方写的缓存；安装器不会自动改属主（以 root 运行时只提示一句）：引擎必须用装插件时的同一用户运行，或自己 `chown -R` 到引擎用户。
@@ -128,4 +123,4 @@ node scripts/release.mjs <version>             # 改版本 + 打 tag + atomic pu
 
 ## 许可
 
-MIT。安装器会按需从上游 `ccch1mneyyy/dsh-Go` 下载 `dsh-go-bridge`，本仓库不转存该代码；该仓库自 2026-12-23 起已从 GitHub 消失，改为 `--bridge-from`（本机已有桥接目录）或 `DSH_GO_BRIDGE_REPO`（镜像）两种取法，两者都仍按 pin 的 SHA-256 逐文件校验。
+MIT。安装器会按需从上游 [ccch1mneyyy/dsh-Go](https://github.com/ccch1mneyyy/dsh-Go) 下载 `dsh-go-bridge`，本仓库不转存该代码。

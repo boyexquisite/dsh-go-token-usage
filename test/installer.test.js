@@ -542,7 +542,7 @@ test('a 404 from the bridge host fails fast and names the ways out', () => {
     const out = run(['bridge', '--force'], box.env, ['--import', stub])
     const elapsed = Date.now() - started
     assert.equal(out.status, 1, `${out.stdout}${out.stderr}`)
-    assert.match(out.stderr, /已不可访问/)
+    assert.match(out.stderr, /HTTP 404/)
     assert.match(out.stderr, /--bridge-from/)
     assert.match(out.stderr, /DSH_GO_BRIDGE_REPO/)
     // Three retries with backoff would take seconds; a dead repo must not.

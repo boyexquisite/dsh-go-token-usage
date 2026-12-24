@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-Native multi-client token usage for the dsh-go phone app (the upstream `ccch1mneyyy/dsh-Go` repository disappeared from GitHub on 2026-12-23; this plugin keeps working): a status strip above the composer, a panel in the chat's Plugins tab, a note under every reply, and a generated usage card. Counts local DSH session logs by default and optionally adds **Codex CLI** and **Antigravity CLI** local history with unified totals, per-client filtering, and client share breakdown. The strip also ends with DeepSeek's peak/off-peak tag, and a price-table panel comes with it. Every number comes from local logs — no network at runtime, no estimates.
+Native multi-client token usage for the [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) phone app: a status strip above the composer, a panel in the chat's Plugins tab, a note under every reply, and a generated usage card. Counts local DSH session logs by default and optionally adds **Codex CLI** and **Antigravity CLI** local history with unified totals, per-client filtering, and client share breakdown. The strip also ends with DeepSeek's peak/off-peak tag, and a price-table panel comes with it. Every number comes from local logs — no network at runtime, no estimates.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg" width="300" alt="The panel in the app's Plugins tab">
@@ -43,7 +43,7 @@ The installer also accepts three subcommands — `bridge` (bridge only), `plugin
 
 ## Notes
 
-- **Needs the dsh-go bridge**: native surfaces only render on hosts that serve it — the phone's own engine ships it; for a remote host run `npx dsh-go-token-usage install` (by default the bridge comes from upstream GitHub; with upstream gone use `--bridge-from` or `DSH_GO_BRIDGE_REPO`, see the end of this file). **DSH Remote** connections do not show them.
+- **Needs the dsh-go bridge**: native surfaces only render on hosts that serve it — the phone's own engine ships it; for a remote host run `npx dsh-go-token-usage install` (the installer downloads the bridge from upstream GitHub). **DSH Remote** connections do not show them.
 - **Re-read after install**: switch hosts in the app (or reopen it). Manifest changes are picked up automatically; changes under `lib/` need an engine restart.
 - **Generate image**: needs `python3` + Pillow and a CJK font on the host (set `DSH_TOKEN_USAGE_PYTHON` to an absolute path if it lives somewhere unusual; like PATH lookups, the override must not be writable by another user, and a relative path is ignored) (Noto CJK / WenQuanYi / Microsoft YaHei / PingFang; with no CJK font at all it automatically draws the English labels instead of tofu). It tells you when Python/Pillow is missing. Drawing is deferred, so a slow render does not lose the tap. The card shows only in the chat that generated it; PNGs stay in the package's `assets/` (latest three kept, and images other chats are still showing are protected). There is no long-press save in the app, so screenshot it.
 - **This host only (optional multi-client sources)**: counts this `$DSH_HOME` by default; other hosts count separately. Subagents count in the windows and total, not in "this chat". External sources (**Codex CLI** and **Antigravity CLI**) are **opt-in**: before enabling, the panel discloses the exact read-only paths and lets you enable or dismiss them (or opt in via `DSH_TOKEN_USAGE_SOURCES=all|codex,antigravity` / plugin options). Once enabled, the client filter and client share breakdown appear; "This chat" always keeps DSH session semantics and uninstalled clients are hidden.
@@ -67,11 +67,6 @@ The installer also accepts three subcommands — `bridge` (bridge only), `plugin
 - **Root**: the plugin only reads/writes session logs and its cache under `$DSH_HOME`; no network, no credentials. Cache files are `0600`, the cache directory `0700`. Running the installer as root prints a reminder to make sure the DSH engine runs as the same user, otherwise it may not be able to read what was installed.
 - **Wireless debugging / ADB**: installing through `adb shell` or a root shell can leave files owned by another user; run `dsh plugin --profile web add …` as the engine's user instead. The plugin listens on no port and exposes no service.
 - **Installer supply chain**: the bridge is downloaded from a pinned commit and every file is checked against an embedded SHA-256; a custom `DSH_GO_BRIDGE_REF` skips that check and says so; `dsh`/`pnpm` are resolved only from non-world-writable PATH directories.
-- **Upstream is gone (2026-12-23)**: the GitHub account `ccch1mneyyy` (repos `dsh-Go`, `dsh-go-market`) now answers 404, so the installer's default download no longer works and the pinned commit `c36fe8c` (bridge 0.4.0) is not present byte-for-byte in any surviving mirror. The hash manifest was not relaxed to make installs "work"; instead there are three ways out:
-  - `--bridge-from <dir>`: take the files from a bridge directory already on this machine, still checking each file against the pin and rejecting the whole copy on any mismatch (locally hardened copies are refused);
-  - `DSH_GO_BRIDGE_REPO=<owner/repo>`: use a mirror that still holds the pinned bytes; verification is by content, so a mirror that differs is rejected too;
-  - the phone's own engine ships the bridge and needs no install.
-  A 404 is also no longer retried three times — it fails at once and prints those options.
 - **Hostile files**: a session path that is a FIFO, a device, a huge file or a symlink to one is skipped safely (128MB per log, 32MB per line, 64MB cache caps), so it cannot hang the engine or exhaust memory; the panel says why something was skipped.
 - **Read-only filesystem / no permission**: readable sessions still count; a cache that cannot be written only costs a rescan, the panel keeps working.
 - **Root and app uid mixed**: a cache owned by another user is reported ("cache owner mismatch — history may be incomplete") and is never overwritten; the installer does not change ownership (running as root only prints a warning): run the engine as the same user that installed the plugin, or `chown -R` the files yourself.
@@ -128,4 +123,4 @@ The release script refuses a dirty worktree (commit everything first) and prefli
 
 ## License
 
-MIT. The installer downloads `dsh-go-bridge` on demand from upstream `ccch1mneyyy/dsh-Go`; this repository does not redistribute it. That repository has been gone from GitHub since 2026-12-23, so the bridge now comes from `--bridge-from` (a bridge directory already on this machine) or `DSH_GO_BRIDGE_REPO` (a mirror), both still checked file by file against the pinned SHA-256.
+MIT. The installer downloads `dsh-go-bridge` on demand from the upstream [ccch1mneyyy/dsh-Go](https://github.com/ccch1mneyyy/dsh-Go); this repository does not redistribute it.

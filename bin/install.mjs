@@ -11,16 +11,13 @@
 // (server, PC) has to install it once. This script fetches it from the upstream
 // dsh-Go repository at a pinned commit — nothing is redistributed here.
 //
-// 2026-12-23: the upstream GitHub account (`ccch1mneyyy`, repos `dsh-Go` and
-// `dsh-go-market`) is gone — every URL under it answers 404, and the pinned
-// commit c36fe8c (bridge 0.4.0) is not present in any surviving mirror, so the
-// default download cannot work any more. Rather than silently weakening the
-// pin, the installer keeps verifying the same per-file SHA-256 against whatever
-// host actually serves those bytes:
+// Two fallbacks exist for the case where the upstream repository is unreachable
+// (it answered 404 for about half a day on 2026-12-23, then came back):
 //   --bridge-from <dir>      copy a bridge that is already on this machine
-//   DSH_GO_BRIDGE_REPO=…     a mirror that still serves the pinned bytes
-// Byte verification is by content, not by repository, so a mirror passes only
-// if it really holds the pinned files.
+//   DSH_GO_BRIDGE_REPO=…     a mirror that serves the same bytes
+// Both keep verifying the per-file SHA-256 above: verification is by content,
+// not by repository, so neither path weakens the pin. A plain 404 fails at once
+// and names these options instead of retrying a dead host three times.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -398,10 +395,10 @@ class BridgeGoneError extends Error {
   }
 }
 
-const BRIDGE_GONE_HINT = `上游 GitHub 账号 ccch1mneyyy（仓库 dsh-Go / dsh-go-market）已不可访问，本安装器 pin 的桥接 commit 再也下载不到了。三条出路：
+const BRIDGE_GONE_HINT = `拿不到 ${BRIDGE_REPO}@${BRIDGE_REF.slice(0, 7)} 的桥接文件（HTTP 404：仓库或这个 commit 不在了，或被临时限制访问）。三条出路：
   1) 本机已经装过桥接：npx ${OWN.name} bridge --bridge-from <已有桥接目录>（逐文件比对 SHA-256 后才换入）
-  2) 找一份仍然存着 pin 版本字节的镜像：DSH_GO_BRIDGE_REPO=<owner/repo> npx ${OWN.name} bridge
-  3) 手机本机引擎自带桥接，不需要安装器`
+  2) 换一份存着同样字节的镜像：DSH_GO_BRIDGE_REPO=<owner/repo> npx ${OWN.name} bridge
+  3) 稍后重试；手机本机引擎自带桥接，不需要安装器`
 
 async function fetchBridgeFile(file) {
   const url = `https://raw.githubusercontent.com/${BRIDGE_REPO}/${BRIDGE_REF}/${BRIDGE_SRC}/${file}`
