@@ -1,5 +1,10 @@
 # Changelog / 更新日志
 
+## 0.4.1
+
+- 将复制统计、生成图片、核对和刷新收进默认折叠的「常用操作」，减少手机面板占用的空间。
+- Group copy, image export, verification and refresh under Quick actions to save space on mobile.
+
 ## 0.4.0
 
 - 增加 Claude Code 本机统计。按日志目录检测客户端，保留旧版的启用选择。
