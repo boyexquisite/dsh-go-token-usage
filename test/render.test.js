@@ -557,3 +557,20 @@ test('a trusted DSH_TOKEN_USAGE_PYTHON override can still draw the card', { skip
     rmSync(outDir, { recursive: true, force: true })
   }
 })
+
+test('card and caption use one snapshot when totals change during rendering', { skip: !canRender() }, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'render-snapshot-'))
+  const ledger = new UsageLedger({ home, now: () => NOW })
+  t.after(() => { ledger.dispose(); rmSync(home, { recursive: true, force: true }) })
+  const add = seq => ledger.noteLive('s', seq, NOW, {
+    input: 100, cached: 50, cacheWrite: 0, output: 30, reasoning: 0, calls: 1,
+  }, 'model', 1, 'provider', seq, true)
+  add(1)
+  const pending = renderUsageImage({ ledger, scope: {}, now: NOW, locale: 'en-US', outDir: join(home, 'out') })
+  add(2)
+  const image = await pending
+  assert.equal(ledger.window(1).calls, 2)
+  assert.equal(image.todayTotals.calls, 1)
+  assert.equal(image.todayCoverage.calls, 1)
+  assert.equal(image.tokens, '180')
+})

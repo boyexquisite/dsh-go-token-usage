@@ -167,6 +167,7 @@ test('uncompressed log with a torn final line keeps the complete lines', async (
   const raw = [header(), message(1, 1, 1, usage(10, 100, 5)), '{"type":"assistant/message","seq":2,"time":'].join('\n')
   const rec = await parseOne({ bytes: Buffer.from(raw, 'utf8'), name: 'session.v4.jsonl' })
   assert.equal(tokensOf(rec), 115)
+  assert.equal(rec.partial, true)
   assert.equal(rec.totals.calls, 1)
 })
 
@@ -236,4 +237,14 @@ test('the header is recognised regardless of its key order', async () => {
   assert.equal(rec.isSeeded, true)
   assert.equal(rec.inheritedCut, 1)
   assert.equal(tokensOf(rec), 80)
+})
+
+test('null and absent turn numbers match when a retry closes the slot', async () => {
+  const rec = await parseOne({ lines: [
+    header(), message(1, undefined, 1, usage(10, 0, 2)),
+    JSON.stringify({ type: 'llm/retry-started', seq: 2, time: NOW, data: { turn: null, step: 1 } }),
+    message(3, undefined, 1, usage(20, 0, 2)),
+  ] })
+  assert.equal(rec.totals.calls, 2)
+  assert.equal(tokensOf(rec), 34)
 })

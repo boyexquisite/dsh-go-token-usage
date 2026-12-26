@@ -595,3 +595,26 @@ test('a never-scanned host does not show an updated-at dash', async () => {
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('summary resolves detected clients once and tolerates a missing state entry', t => {
+  const home = homeWithLog()
+  const ledger = new UsageLedger({ home, now: () => NOW })
+  t.after(() => { ledger.dispose(); rmSync(home, { recursive: true, force: true }) })
+  let probes = 0
+  ledger.hasEnabledExternalSources = () => true
+  ledger.availableSources = () => ++probes === 1 ? ['all', 'dsh', 'codex'] : ['dsh']
+  ledger.clientStates = () => ({})
+  const text = summaryText(ledger, {}, 'en-US', 'codex')
+  assert.equal(probes, 1)
+  assert.match(text, /Codex/)
+  probes = 0
+  assert.doesNotThrow(() => usageData(ledger, {}, 'en-US', 'codex'))
+})
+
+test('a one-call discrepancy uses the singular label in English', () => {
+  const ledger = {
+    sourceState: () => ({ scanErrors: 0 }),
+    compareRecount: () => ({ unexplainedTokens: 0, unexplainedCalls: 1, skippedDirs: 0 }),
+  }
+  assert.equal(verifyLine(ledger, {}, 'en-US'), 'Diff 1 call')
+})

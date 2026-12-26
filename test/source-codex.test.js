@@ -255,3 +255,37 @@ test('Codex reconciles standalone usage with the next cumulative event', async t
   assert.equal(record.totals.calls, 3)
   assert.equal(record.totals.cached, 180)
 })
+
+test('Codex rollback uses matching last counters as the new cumulative baseline', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-reset-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'usage.jsonl')
+  const bare = { input_tokens: 100, output_tokens: 100 }
+  const last = { ...bare, cached_input_tokens: 80, cache_write_input_tokens: 50, reasoning_output_tokens: 80, total_tokens: 250 }
+  const next = { input_tokens: 200, output_tokens: 200, cached_input_tokens: 150, cache_write_input_tokens: 60, reasoning_output_tokens: 90, total_tokens: 460 }
+  writeFileSync(file, [
+    tcLine({ input_tokens: 400, output_tokens: 400 }),
+    tcLine(bare, last, DAY1, 3),
+    tcLine(next, undefined, DAY1, 4),
+  ].join('\n'))
+  const { record, events } = await parseCodexLog(file, { rootDir: root })
+  assert.equal(record.totals.cached, 150)
+  assert.equal(record.totals.cacheWrite, 60)
+  assert.equal(record.totals.reasoning, 90)
+  assert.equal(totalTokens(record.totals), 1260)
+  assert.deepEqual(events.map(e => e.cacheCounters), [false, true, true])
+})
+
+test('Codex status echo can establish an explicit zero counter without adding a call', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-echo-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'usage.jsonl')
+  const bare = { input_tokens: 100, output_tokens: 50 }
+  writeFileSync(file, [
+    tcLine(bare), tcLine({ ...bare, cached_input_tokens: 0 }, undefined, DAY1, 3),
+    tcLine({ input_tokens: 200, output_tokens: 100, cached_input_tokens: 60 }, undefined, DAY1, 4),
+  ].join('\n'))
+  const { record, events } = await parseCodexLog(file, { rootDir: root })
+  assert.equal(record.totals.cached, 60)
+  assert.deepEqual(events.map(e => e.cacheCounters), [false, true])
+})

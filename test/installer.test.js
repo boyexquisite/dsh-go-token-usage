@@ -527,3 +527,22 @@ test('--from a pseudo filesystem directory fails fast', () => {
     rmSync(box.root, { recursive: true, force: true })
   }
 })
+
+test('bridge inventory lists symlinks as leaves and never scans through them', t => {
+  const box = sandbox()
+  t.after(() => rmSync(box.root, { recursive: true, force: true }))
+  const bridge = join(box.home, 'dsh-go', 'plugins', 'dsh-go-bridge')
+  writeSyntheticBridge(bridge)
+  const external = join(box.root, 'outside')
+  mkdirSync(external)
+  writeFileSync(join(external, 'unrelated.txt'), 'untouched')
+  symlinkSync(external, join(bridge, 'external'))
+  symlinkSync('.', join(bridge, 'loop'))
+  writeFileSync(join(bridge, 'lib', 'custom.js'), '')
+  const result = run(['bridge', '--force', '--dry-run'], box.env, [], { timeout: 5000 })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /另有 3 个/)
+  assert.match(result.stdout, /lib\/custom\.js/)
+  assert.doesNotMatch(result.stdout, /unrelated\.txt|loop\//)
+  assert.equal(run(['status'], box.env, [], { timeout: 5000 }).status, 0)
+})

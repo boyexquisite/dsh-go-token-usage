@@ -10,7 +10,7 @@
 // that serve /dsh-go/v1/*. The phone app's own engine ships it; a remote host
 // (server, PC) has to install it once. This script fetches it straight from the
 // upstream dsh-Go repository at a pinned commit — nothing is redistributed here.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -262,48 +262,49 @@ function deps() {
 /** Files of the installed bridge that are missing or differ from the pinned upstream bytes. */
 function bridgeHealth() {
   if (!existsSync(bridgeDir)) return { present: false, missing: [], differs: [], extra: [], verified: false }
-  const missing = []
-  const differs = []
-  for (const file of BRIDGE_FILES) {
-    const path = join(bridgeDir, file)
-    if (!existsSync(path)) {
-      missing.push(file)
-      continue
-    }
-    if (BRIDGE_REF !== BRIDGE_PINNED) continue
-    const want = BRIDGE_SHA256[file]
-    if (want === undefined) continue
-    let got
-    try {
-      got = createHash('sha256').update(readFileSync(path)).digest('hex')
-    } catch {
-      differs.push(file)
-      continue
-    }
-    if (got !== want) differs.push(file)
-  }
   const known = new Set(BRIDGE_FILES)
+  const found = new Set()
   const extra = []
-  const walkExtra = (dir, prefix = '') => {
-    let entries
+  const differs = []
+  // Use lstat rather than dirent types on proot. A link belongs to the backup,
+  // its target does not, even if the link points at a known bridge directory.
+  const dirs = ['']
+  while (dirs.length) {
+    const prefix = dirs.pop()
+    let names
     try {
-      entries = readdirSync(dir, { withFileTypes: true })
+      const dir = join(bridgeDir, prefix)
+      if (!lstatSync(dir).isDirectory()) continue
+      names = readdirSync(dir)
     } catch {
-      return
+      continue
     }
-    for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue
-      const rel = prefix ? `${prefix}/${entry.name}` : entry.name
-      const full = join(dir, entry.name)
-      let isDir = entry.isDirectory()
-      if (!isDir && entry.isSymbolicLink()) {
-        try { isDir = statSync(full).isDirectory() } catch { isDir = false }
+    for (const name of names) {
+      if (name.startsWith('.')) continue
+      const rel = prefix ? prefix + '/' + name : name
+      const full = join(bridgeDir, rel)
+      let stat
+      try { stat = lstatSync(full) } catch { continue }
+      if (stat.isDirectory()) {
+        dirs.push(rel)
+        continue
       }
-      if (isDir) walkExtra(full, rel)
-      else if (!known.has(rel)) extra.push(rel)
+      if (!known.has(rel)) {
+        extra.push(rel)
+        continue
+      }
+      if (!stat.isFile()) continue
+      found.add(rel)
+      const want = BRIDGE_SHA256[rel]
+      if (BRIDGE_REF !== BRIDGE_PINNED || want === undefined) continue
+      try {
+        if (createHash('sha256').update(readFileSync(full)).digest('hex') !== want) differs.push(rel)
+      } catch {
+        differs.push(rel)
+      }
     }
   }
-  walkExtra(bridgeDir)
+  const missing = BRIDGE_FILES.filter((file) => !found.has(file))
   return { present: true, missing, differs, extra, verified: BRIDGE_REF === BRIDGE_PINNED }
 }
 

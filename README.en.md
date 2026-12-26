@@ -18,7 +18,7 @@ The generated usage card (sample data):
 
 | Where | What |
 |---|---|
-| Status strip | `Today 245M · off-peak` (or `Chat 8.8M · today 245M` when it fits the 24-char cap) — the tail is DeepSeek's peak/off-peak tag (the icon swaps between coin and warning); tap to open the panel |
+| Status strip | `Today 245M · off-peak` (or `Chat 0 · today 0 · peak` when it fits the 24-char cap) — the tail is DeepSeek's peak/off-peak tag (the icon swaps between coin and warning); tap to open the panel |
 | Panel | Client dropdown for All, DSH and detected, enabled clients; all time / client share / this chat (DSH) / today / last 7 days / last 30 days, hit rate, daily average, days covered, today's models labelled official / relay / subscription / Codex / Antigravity / Claude |
 | Peak rate panel | Current tier, next switch, and flash / pro prices for input / cache hit / output (CNY in the zh UI, USD in the en UI) |
 | Turn note | Tokens and cache hits of each reply (just tokens when a relay reports no cache counters at all) |

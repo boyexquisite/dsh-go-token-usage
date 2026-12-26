@@ -1,5 +1,17 @@
 # Changelog / 更新日志
 
+## 未发布 / Unreleased
+
+- 修正 DSH 重试后重新结算、撤销、重启和核对时的重复计数，保留已计费的独立重试。
+- 修正 Codex 累计计数重置后的缓存、写入和推理增量，自动重新解析旧日志。
+- 修正反重力与 Claude Code 重叠记录被删除、改名和并发保存时的去重。反重力大小限制包含 WAL。
+- 切换客户端会取消过期核对与出图，图片和图注使用同一份数据。修正时区边界、缓存权限提示与桥接安装检查。
+
+- Correct DSH retry settlements, voids and verification across restarts and partially flushed logs.
+- Rebuild Codex counter baselines after resets and preserve explicit zero counters.
+- Keep response ownership consistent across renamed, missing or concurrently saved Antigravity and Claude logs. Include WAL size in the Antigravity limit.
+- Invalidate stale panel actions and render captions from the card snapshot. Handle timezone limits, cache permission errors and symlinks in bridge checks.
+
 ## 0.4.2
 
 ### 中文

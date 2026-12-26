@@ -27,7 +27,7 @@ const relayCall = (seq, turn, input, output) =>
     data: { turn, step: seq, usage: { inputTokens: input, outputTokens: output }, message: { source: { provider: 'custom-relay', model: 'm1' } } },
   })
 
-function setup() {
+function setup(options = {}) {
   const home = mkdtempSync(join(tmpdir(), 'host-'))
   const imageDir = mkdtempSync(join(tmpdir(), 'host-img-'))
   for (const [id, lines] of [
@@ -50,7 +50,7 @@ function setup() {
     strip: (id, feed) => { captures.strip = feed },
     turnNote: (id, feed) => { captures.turnNote = feed },
   }
-  apply(ctx, { home, imageDir })
+  apply(ctx, { home, imageDir, ...options })
   return { home, imageDir, ctx, captures, handlers }
 }
 
@@ -255,4 +255,80 @@ test('the image cache keeps at most 8 chats and drops files that are gone', { sk
     rmSync(home, { recursive: true, force: true })
     rmSync(imageDir, { recursive: true, force: true })
   }
+})
+
+async function multiClientPanel(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-clients-'))
+  const env = { CLAUDE_CONFIG_DIR: dir, CODEX_HOME: dir, ANTIGRAVITY_APP_DATA_DIR: dir }
+  const { home, imageDir, ctx, captures } = setup({
+    env, externalSources: {
+      claude: { enabled: true, dir },
+      codex: { enabled: true, dir: join(dir, 'absent') },
+    },
+  })
+  t.after(() => {
+    ctx._dispose()
+    for (const root of [dir, home, imageDir]) rmSync(root, { recursive: true, force: true })
+  })
+  const panel = captures.panels.usage
+  const scope = { sessionId: 'session-aaa' }
+  const act = (id, value) => panel.actions[id](scope, { value, locale: 'en-US' })
+  await act('refresh').result()
+  return { panel, scope, act, ctx, imageDir }
+}
+
+test('client changes invalidate aggregate and single-client verification, including disable/re-enable', async t => {
+  const { panel, scope, act, ctx } = await multiClientPanel(t)
+  const aggregate = act('verify').result()
+  act('toggle-claude')
+  act('toggle-claude')
+  assert.deepEqual(await aggregate, [])
+  act('filter', 'claude')
+  const client = act('verify').result()
+  act('disable-external')
+  act('enable-external')
+  assert.deepEqual(await client, [])
+  act('filter', 'claude')
+  assert.equal(pull(panel.data, scope, 'en-US').lastVerify, 'Not verified')
+  const disposed = act('verify').result()
+  ctx._dispose()
+  assert.deepEqual(await disposed, [])
+})
+
+test('all panel feeds see cleared results synchronously and the fallback filter stays dynamic', async t => {
+  const { panel, scope, act } = await multiClientPanel(t)
+  act('filter', 'claude')
+  const other = { sessionId: 'session-bbb' }
+  panel.actions.filter(other, { value: 'claude' })
+  await act('verify').result()
+  let latest
+  const off = panel.data(other, data => { latest = data }, { locale: 'en-US' })
+  t.after(off)
+  assert.notEqual(latest.lastVerify, 'Not verified')
+  act('toggle-claude')
+  assert.equal(latest.lastVerify, 'Not verified')
+  act('toggle-claude')
+  await act('refresh').result()
+  assert.equal(latest.selectedSource, 'all')
+  assert.equal(pull(panel.data, scope, 'en-US').selectedSource, 'all')
+  act('filter', 'claude')
+  await act('verify').result()
+  act('disable-external')
+  act('enable-external')
+  act('filter', 'claude')
+  assert.equal(pull(panel.data, scope, 'en-US').lastVerify, 'Not verified')
+})
+
+test('changing clients cancels both queued and started image exports', async t => {
+  const { act, imageDir, panel, scope } = await multiClientPanel(t)
+  act('filter', 'claude')
+  const queued = act('export')
+  const started = act('export').result()
+  act('toggle-claude')
+  act('toggle-claude')
+  assert.deepEqual(await started, [])
+  assert.deepEqual(await queued.result(), [])
+  assert.deepEqual(readdirSync(imageDir), [])
+  act('filter', 'claude')
+  assert.equal(pull(panel.data, scope, 'en-US').imageSrc, 'asset:placeholder.png')
 })

@@ -79,3 +79,12 @@ test('panel data and view agree on the state', () => {
   assert.ok(JSON.stringify(view).includes('元'), 'CNY unit')
   assert.equal(peakPanelView({ locale: 'en-US' }).type, 'stack')
 })
+
+test('UTC+8 conversion and switch search stay within the Date range', () => {
+  const end = 8.64e15 - 8 * 3600_000
+  for (const ms of [end - 1, end, end + 1, 8.64e15, -8.64e15, NaN, Infinity]) {
+    const data = peakPanelData(ms, 'en')
+    assert.doesNotMatch(data.day + data.next, /undefined|NaN/)
+    if (ms >= end || !Number.isFinite(ms)) assert.equal(data.next, '—')
+  }
+})

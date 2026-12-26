@@ -5,6 +5,7 @@ import {
   compact,
   dayKey,
   emptyTotals,
+  isDayKey,
   lastDays,
   percent,
   sumDays,
@@ -102,4 +103,9 @@ test('settlementOf: message usage, attempt stream sample, compaction excluded', 
   assert.equal(settlementOf({ type: 'compaction/summary', seq: 9, data: { usage: { inputTokens: 5 } } }), undefined)
   assert.equal(settlementOf({ type: 'user/message', seq: 1 }), undefined)
   assert.equal(lastUsageSample([{ chunk: { type: 'text' } }]), undefined)
+})
+
+test('day keys validate the full ISO calendar date without normalizing overflows', () => {
+  for (const key of ['0099-08-01', '2000-02-29', '2026-12-31']) assert.equal(isDayKey(key), true)
+  for (const key of ['2026-02-31', '1900-02-29', '2026-06-31', '2026-00-00']) assert.equal(isDayKey(key), false)
 })
