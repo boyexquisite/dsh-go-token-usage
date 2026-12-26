@@ -64,7 +64,7 @@ The installer also accepts three subcommands — `bridge` (bridge only), `plugin
 
 ## Special environments (rooted Android / proot / wireless debugging)
 
-- **proot / Android FUSE**: `readdir`'s `d_type` is unreliable there (a regular file can be reported as a symlink), so the scan always confirms types with `stat` and follows links; when a filesystem has no usable ctime the scan falls back to mtime + size.
+- **proot / Android FUSE**: `readdir`'s `d_type` is unreliable there (a regular file can be reported as a symlink), so the scan always confirms types with `stat` and follows symlinks inside the configured root (including a symlinked `$DSH_HOME/sessions` or external root itself, while rejecting internal symlinks that escape outside); when a filesystem has no usable ctime the scan falls back to mtime + size.
 - **Root**: the plugin only reads/writes session logs and its cache under `$DSH_HOME`; no network, no credentials. Cache files are `0600`, the cache directory `0700`. Running the installer as root prints a reminder to make sure the DSH engine runs as the same user, otherwise it may not be able to read what was installed.
 - **Wireless debugging / ADB**: installing through `adb shell` or a root shell can leave files owned by another user; run `dsh plugin --profile web add …` as the engine's user instead. The plugin listens on no port and exposes no service.
 - **Installer supply chain**: the bridge is downloaded from a pinned commit and every file is checked against an embedded SHA-256; a custom `DSH_GO_BRIDGE_REF` skips that check and says so; `dsh`/`pnpm` are resolved only from non-world-writable PATH directories.
