@@ -26,7 +26,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 // future upstream change cannot silently break installs; override with DSH_GO_BRIDGE_REF.
 const BRIDGE_REPO = 'ccch1mneyyy/dsh-Go'
 const BRIDGE_PINNED = 'c36fe8c1a8bc82ef08aae89023aea226117386ba'
-const BRIDGE_REF = process.env.DSH_GO_BRIDGE_REF || BRIDGE_PINNED
+const BRIDGE_REF = (process.env.DSH_GO_BRIDGE_REF || BRIDGE_PINNED).toLowerCase()
 const BRIDGE_SRC = 'runtime/bridge/dsh-go-bridge'
 const BRIDGE_FILES = [
   'cordis.patch.yml',
@@ -284,11 +284,26 @@ function bridgeHealth() {
   }
   const known = new Set(BRIDGE_FILES)
   const extra = []
-  try {
-    for (const entry of readdirSync(bridgeDir)) if (!known.has(entry) && !entry.startsWith('.')) extra.push(entry)
-  } catch {
-    // unreadable bridge dir: completeness already says something is wrong
+  const walkExtra = (dir, prefix = '') => {
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+      const full = join(dir, entry.name)
+      let isDir = entry.isDirectory()
+      if (!isDir && entry.isSymbolicLink()) {
+        try { isDir = statSync(full).isDirectory() } catch { isDir = false }
+      }
+      if (isDir) walkExtra(full, rel)
+      else if (!known.has(rel)) extra.push(rel)
+    }
   }
+  walkExtra(bridgeDir)
   return { present: true, missing, differs, extra, verified: BRIDGE_REF === BRIDGE_PINNED }
 }
 

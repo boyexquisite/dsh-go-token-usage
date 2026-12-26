@@ -51,6 +51,11 @@ FONT_BOLD = [
     "/data/data/com.termux/files/usr/share/fonts/TTF/wqy-zenhei.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
     "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/system/fonts/DroidSansFallback.ttf",
     "/System/Library/Fonts/PingFang.ttc",
     "C:/Windows/Fonts/msyhbd.ttc",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -90,6 +95,8 @@ def supports_cjk(path):
 
 
 CJK_OK = supports_cjk(REGULAR_PATH)
+if CJK_OK and not supports_cjk(BOLD_PATH):
+    BOLD_PATH = REGULAR_PATH
 
 
 def font(size, bold=False):

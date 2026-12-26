@@ -18,7 +18,7 @@ The generated usage card (sample data):
 
 | Where | What |
 |---|---|
-| Status strip | `Chat 8.8M · today 245M · off-peak` — the tail is DeepSeek's peak/off-peak tag (the icon swaps between coin and warning); tap to open the panel |
+| Status strip | `Today 245M · off-peak` (or `Chat 8.8M · today 245M` when it fits the 24-char cap) — the tail is DeepSeek's peak/off-peak tag (the icon swaps between coin and warning); tap to open the panel |
 | Panel | Client dropdown for All, DSH and detected, enabled clients; all time / client share / this chat (DSH) / today / last 7 days / last 30 days, hit rate, daily average, days covered, today's models labelled official / relay / subscription / Codex / Antigravity / Claude |
 | Peak rate panel | Current tier, next switch, and flash / pro prices for input / cache hit / output (CNY in the zh UI, USD in the en UI) |
 | Turn note | Tokens and cache hits of each reply (just tokens when a relay reports no cache counters at all) |
@@ -67,7 +67,7 @@ The installer also accepts three subcommands — `bridge` (bridge only), `plugin
 - **proot / Android FUSE**: `readdir`'s `d_type` is unreliable there (a regular file can be reported as a symlink), so the scan always confirms types with `stat` and follows symlinks inside the configured root (including a symlinked `$DSH_HOME/sessions` or external root itself, while rejecting internal symlinks that escape outside); when a filesystem has no usable ctime the scan falls back to mtime + size.
 - **Root**: the plugin only reads/writes session logs and its cache under `$DSH_HOME`; no network, no credentials. Cache files are `0600`, the cache directory `0700`. Running the installer as root prints a reminder to make sure the DSH engine runs as the same user, otherwise it may not be able to read what was installed.
 - **Wireless debugging / ADB**: installing through `adb shell` or a root shell can leave files owned by another user; run `dsh plugin --profile web add …` as the engine's user instead. The plugin listens on no port and exposes no service.
-- **Installer supply chain**: the bridge is downloaded from a pinned commit and every file is checked against an embedded SHA-256; a custom `DSH_GO_BRIDGE_REF` skips that check and says so; `dsh`/`pnpm` are resolved only from non-world-writable PATH directories.
+- **Installer supply chain**: the bridge is downloaded from a pinned commit and every file is checked against an embedded SHA-256; a custom `DSH_GO_BRIDGE_REF` (must be a 40-char commit SHA) is refused unless `DSH_GO_BRIDGE_ALLOW_UNPINNED=1` is also set to acknowledge skipping hash verification; `dsh`/`pnpm` are resolved only from non-world-writable PATH directories.
 - **Hostile files**: a session path that is a FIFO, a device, a huge file or a symlink to one is skipped safely (128MB per log, 32MB per line, 64MB cache caps), so it cannot hang the engine or exhaust memory; the panel says why something was skipped.
 - **Read-only filesystem / no permission**: readable sessions still count; a cache that cannot be written only costs a rescan, the panel keeps working.
 - **Root and app uid mixed**: a cache owned by another user is reported ("cache owner mismatch — history may be incomplete") and is never overwritten; the installer does not change ownership (running as root only prints a warning): run the engine as the same user that installed the plugin, or `chown -R` the files yourself.

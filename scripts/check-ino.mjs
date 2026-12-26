@@ -43,7 +43,7 @@ let problems = 0
 let scanned = 0
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true })
   .flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]))
-  .filter((file) => file.endsWith('.js'))
+  .filter((file) => file.endsWith('.js') || file.endsWith('.mjs'))
 
 for (const dir of dirs) {
   for (const file of walk(path.join(root, dir))) {
@@ -62,7 +62,7 @@ for (const dir of dirs) {
 // 一个 .js 都没扫到（目录不存在、包被裁过、跑错了根目录）不是「没问题」：那样这道门什么都
 // 没查，却会打印 OK，等于把裸 inode 比对放行。这里 fail-closed。
 if (scanned === 0) {
-  console.error(`没扫到任何 .js（检查目录：${dirs.length > 0 ? dirs.join(', ') : '无 lib/ 或 bin/'}）——`
+  console.error(`没扫到任何 .js/.mjs（检查目录：${dirs.length > 0 ? dirs.join(', ') : '无 lib/ 或 bin/'}）——`
     + ' 检查器什么都没查，不能报 OK。')
   process.exit(1)
 }
