@@ -47,7 +47,7 @@ dsh plugin --profile web add dsh-go-token-usage
 - **装完要重读**：在 App 里切一下主机（或重开 App）；之后改清单（`package.json`）自动生效，改 `lib/` 里的代码要重启引擎。
 - **生成图片**：主机需要 `python3` + Pillow 和一个中文字体（Noto CJK / 文泉驿 / 微软雅黑 / PingFang 任一；完全找不到中文字体时会自动改用英文标签出图，不会显示方块）；没有 Python/Pillow 会提示；python 在非常规位置时可用 `DSH_TOKEN_USAGE_PYTHON=<绝对路径>` 指定（覆盖值和 PATH 里的同名程序一样要过所有者/祖先可写检查：不是绝对路径、或被第三方可替换的解释器不会被采用）；出图走延后效果，慢一点也不会丢点按。图片只显示在生成它的对话里，文件留在本机插件包 `assets/`（最近 3 张，且不会删掉其它对话正在显示的图），App 里不能长按保存，截图分享。
 - **只算本机（支持多客户端可选接入）**：默认只统计本机 `$DSH_HOME` 的 DSH 会话，换主机各算各的；子智能体计入「窗口 / 累计」，不计入「本对话」。外部数据源（**Codex CLI**、**Antigravity CLI** 和 **Claude Code**）为**可选功能**：面板底部列出默认路径，支持单独或全部开启（或通过环境变量 `DSH_TOKEN_USAGE_SOURCES=all|codex,antigravity,claude` / 插件配置开启）；开启后顶部出现客户端筛选与各客户端占比，「本对话」仍保持当前 DSH 会话语义，未安装的客户端自动隐藏。
-- **自动检测**按本机日志目录识别客户端。升级保留原选择，已开启旧版统计的用户可以在「客户端管理」单独开启 Claude。已计入的历史在原文件消失后继续保留。面板底部可点「复制统计」「生成图片」，展开「核对与刷新」可重新对账。
+- **自动检测**按本机日志目录识别客户端。升级保留原选择，已开启旧版统计的用户可以在「客户端管理」单独开启 Claude。已计入的历史在原文件消失后继续保留。展开面板底部的「常用操作」即可复制统计、生成图片、核对或刷新。
 - **自定义目录与环境变量**：Codex 默认读 `${CODEX_HOME:-~/.codex}/sessions/**/*.jsonl`（可用 `DSH_TOKEN_USAGE_CODEX_DIR` 直接覆盖）；Antigravity 默认读 `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/conversations/*.db`（可用 `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR` 直接覆盖），严格只读打开、兼容 WAL 模式，不影响正在运行的客户端。Claude Code 默认读 `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/**/*.jsonl`（可用 `DSH_TOKEN_USAGE_CLAUDE_DIR` 覆盖）。
 - **清晰区分三态边界**：面板和客户端占比表明确区分「没有数据」「读取失败」「确实为零」与「未检测到」；单个客户端目录损坏或缺少内置 `node:sqlite` 时只会标记该端异常，不影响其他客户端与面板运行。
 - **第一次慢几秒**：首次运行要扫一遍历史会话（约 5~10 秒，取决于日志大小），面板数字会稍后出现。首次冷扫会把每个 zstd 日志文件整体读入内存（解压本身是流式的），内存峰值约等于最大单个日志文件大小（默认单文件上限 128MB）。
