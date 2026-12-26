@@ -1,16 +1,22 @@
 # Changelog / 更新日志
 
-## 未发布 / Unreleased
+## 0.4.3
 
-- 修正 DSH 重试后重新结算、撤销、重启和核对时的重复计数，保留已计费的独立重试。
-- 修正 Codex 累计计数重置后的缓存、写入和推理增量，自动重新解析旧日志。
-- 修正反重力与 Claude Code 重叠记录被删除、改名和并发保存时的去重。反重力大小限制包含 WAL。
-- 切换客户端会取消过期核对与出图，图片和图注使用同一份数据。修正时区边界、缓存权限提示与桥接安装检查。
+### 中文
 
-- Correct DSH retry settlements, voids and verification across restarts and partially flushed logs.
-- Rebuild Codex counter baselines after resets and preserve explicit zero counters.
-- Keep response ownership consistent across renamed, missing or concurrently saved Antigravity and Claude logs. Include WAL size in the Antigravity limit.
-- Invalidate stale panel actions and render captions from the card snapshot. Handle timezone limits, cache permission errors and symlinks in bridge checks.
+- DSH 按日志顺序处理迟到、重放和撤销的消息，同一次尝试只计最终用量，单独计费的重试仍会保留。同一目录的多代日志即使会话 ID 不同，也只选一份。
+- Codex 区分同一毫秒内缓存写入量或总量不同的调用，修正累计计数重置后的增量和明确上报的零值。升级后会自动重读现有 Codex 日志。
+- 反重力和 Claude Code 在日志改名、删除或并发保存后仍按响应去重。修复恢复旧时间戳文件后缓存回退的问题。反重力的文件大小限制计入 WAL。
+- 核对期间有会话更新时，面板会提示重试。核对结果跟随界面语言切换。切换客户端时取消过期操作，图片和图注使用同一份统计。
+- 修正时区边界、缓存权限提示和桥接安装时的符号链接检查。
+
+### English
+
+- DSH now handles late, replayed and voided messages in log order. Each attempt keeps its final usage, and separately billed retries still count. Only one log generation per session directory counts, even if the IDs differ.
+- Codex distinguishes calls with different cache writes or totals in the same millisecond. It handles counter resets and explicit zeroes correctly. Existing Codex logs are rescanned automatically.
+- Antigravity and Claude Code deduplicate responses across file renames, deletions and concurrent saves. Restoring a file with an earlier timestamp no longer revives stale totals. The Antigravity file size limit includes the WAL.
+- Verify asks you to retry if a log changes during a check. Results follow the display language. Switching clients cancels stale actions, and images and captions share one snapshot.
+- Fixed time zone boundaries, cache permission messages and symlink checks in the bridge installer.
 
 ## 0.4.2
 
