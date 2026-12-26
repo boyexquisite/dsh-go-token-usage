@@ -289,3 +289,36 @@ test('Codex status echo can establish an explicit zero counter without adding a 
   assert.equal(record.totals.cached, 60)
   assert.deepEqual(events.map(e => e.cacheCounters), [false, true])
 })
+
+test('Codex standalone calls in the same millisecond differ by cache write and total', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-standalone-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 's.jsonl')
+  const first = { input_tokens: 100, cached_input_tokens: 40, output_tokens: 20, cache_write_input_tokens: 20, total_tokens: 140 }
+  const second = { ...first, cache_write_input_tokens: 50, total_tokens: 170 }
+  writeFileSync(file, [
+    tcLine(null, first, DAY1, 1),
+    tcLine(null, second, DAY1, 2),
+    tcLine(null, second, DAY1, 3),
+  ].join('\n'))
+  const { record } = await parseCodexLog(file, { rootDir: root })
+  assert.equal(record.totals.calls, 2)
+  assert.equal(totalTokens(record.totals), 310)
+  assert.equal(record.totals.cached, 80)
+  assert.equal(record.totals.cacheWrite, 70)
+})
+
+test('a billed cumulative event separates identical standalone calls at one timestamp', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-separated-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 's.jsonl')
+  const block = n => ({ input_tokens: 100 * n, output_tokens: 0, total_tokens: 100 * n })
+  writeFileSync(file, [
+    tcLine(null, block(1), DAY1, 1),
+    tcLine(block(2), block(1), DAY1, 2),
+    tcLine(null, block(1), DAY1, 3),
+  ].join('\n'))
+  const { record } = await parseCodexLog(file, { rootDir: root })
+  assert.equal(totalTokens(record.totals), 300)
+  assert.equal(record.totals.calls, 3)
+})

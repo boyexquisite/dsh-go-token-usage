@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import zlib from 'node:zlib'
 import { UsageLedger } from '../lib/ledger.js'
+import { verifyLine } from '../lib/view.js'
 import { dayKey, emptyTotals, settlementOf, totalTokens } from '../lib/tally.js'
 
 const NOW = new Date(2026, 10, 13, 1, 0, 0).getTime()
@@ -262,6 +263,8 @@ test('V-07: a session that grew between refresh and recount is lag, not a diff',
     const recount = await ledger.recount()
     const comparison = ledger.compareRecount(recount)
     assert.equal(comparison.lagging, 1, 'the session was appended after the ledger scanned it')
+    assert.match(verifyLine(ledger, recount, 'zh-CN'), /^核对不完整.*更新/)
+    assert.match(verifyLine(ledger, recount, 'en-US'), /^Verify incomplete.*changed/)
     assert.equal(comparison.unexplainedTokens, 0, JSON.stringify(comparison))
     assert.equal(comparison.unexplainedCalls, 0)
     assert.equal(comparison.lostFiles, 0)

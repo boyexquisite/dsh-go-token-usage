@@ -102,6 +102,8 @@ test('refresh and verify actions answer in the requested locale', async () => {
     assert.match(effects[0].text, /^Verified · /)
     assert.ok([...effects[0].text].length <= 40)
     assert.equal(effects[1].data.lastVerify, effects[0].text)
+    assert.match(pull(captures.panels.usage.data, {}, 'zh-CN').lastVerify, /^核对：一致/)
+    assert.equal(pull(captures.panels.usage.data, {}, 'en-US').lastVerify, effects[0].text)
     ctx._dispose()
   } finally {
     rmSync(home, { recursive: true, force: true })

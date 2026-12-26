@@ -227,3 +227,77 @@ test('recount uses the intermediate disk settlement even without a retry', async
   assert.equal(cmp.unexplainedCalls, 0)
   assert.equal(tokens(l), 40)
 })
+
+test('replayed and late messages cannot roll a pending retry back, even across restarts', async t => {
+  const f = fixture()
+  t.after(() => rmSync(f.home, { recursive: true, force: true }))
+  const first = f.make()
+  await first.refresh()
+  first.noteRetryStarted(ID, 1, 1, 2)
+  live(first, 3, usage(80, 0, 0))
+  live(first, 1, usage(10, 100, 5))
+  assert.equal(tokens(first), 195)
+  first.dispose()
+  const next = f.make()
+  live(next, 4, usage(90, 0, 0))
+  live(next, 3, usage(0, 0, 0))
+  assert.equal(tokens(next), 205)
+  assert.equal(next.allTime().calls, 2)
+  next.dispose()
+  const warm = f.make()
+  assert.equal(tokens(warm), 205)
+  warm.dispose()
+})
+
+test('different IDs in generations of the same session directory count once on scan and reload', async t => {
+  const f = fixture()
+  t.after(() => rmSync(f.home, { recursive: true, force: true }))
+  const old = [{ ...header, id: 'session-other', version: 3 }, call(1, 40, 0, 0)]
+  writeFileSync(f.file.replace('v4.', 'v3.'), zstdCompressSync(Buffer.from(old.map(e => JSON.stringify(e)).join('\n') + '\n')))
+  const ledger = f.make()
+  await ledger.refresh()
+  assert.equal(tokens(ledger), 115)
+  assert.equal(ledger.allTime().calls, 1)
+  assert.equal(ledger.compareRecount(await ledger.recount()).unexplainedTokens, 0)
+  ledger.dispose()
+  const warm = f.make()
+  assert.equal(tokens(warm), 115)
+  warm.dispose()
+})
+
+for (const interleaved of [false, true]) {
+  test('late settlement keeps log order across ' + (interleaved ? 'different steps' : 'a retry'), async t => {
+    const f = fixture()
+    t.after(() => rmSync(f.home, { recursive: true, force: true }))
+    const a = f.make()
+    await a.refresh()
+    live(a, 11, usage(110, 0, 0))
+    const other = (seq, n) => a.noteLive(ID, seq, NOW, usage(n, 0, 0), 'm1', 1, 'p', 2)
+    const step2 = (seq, n) => {
+      const event = call(seq, n, 0, 0)
+      event.data.step = 2
+      return event
+    }
+    if (interleaved) other(14, 80)
+    else a.noteRetryStarted(ID, 1, 1, 14)
+    live(a, 12, usage(120, 0, 0))
+    if (interleaved) other(15, 90)
+    else live(a, 15, usage(80, 0, 0))
+    const expected = interleaved ? 210 : 200
+    const check = ledger => {
+      assert.equal(tokens(ledger), expected)
+      assert.equal(ledger.allTime().calls, 2)
+    }
+    check(a)
+    assert.equal(a.compareRecount(await a.recount()).unexplainedTokens, 0)
+    a.dispose()
+    const b = f.make()
+    check(b)
+    const rest = interleaved ? [step2(14, 80), step2(15, 90)] : [retry(14), call(15, 80, 0, 0)]
+    f.writeLog([header, call(1, 10, 100, 5), call(11, 110, 0, 0), call(12, 120, 0, 0), ...rest])
+    await b.refresh()
+    check(b)
+    assert.equal(b.pendingCount(), 0)
+    b.dispose()
+  })
+}
