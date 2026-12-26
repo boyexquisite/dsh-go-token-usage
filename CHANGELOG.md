@@ -1,5 +1,12 @@
 # Changelog / 更新日志
 
+## Unreleased / 未发布
+
+- DSH 从可读日志修正旧版缓存命中率，保留缺失和截短的历史。核对逐会话检查用量明细和命中率分母。
+- 修复重试乱序、跨步骤零结算、同路径换会话和旧进程覆盖新索引。Claude 和反重力逐条选择更完整的响应副本。Codex 同毫秒的不同模型不再合并。
+- DSH corrects legacy cache coverage from available logs and retains missing or truncated history. Verify checks usage details and cache denominators per session.
+- Fixed out-of-order retries, zero settlements across steps, reused paths and stale index writes. Claude and Antigravity select the more complete copy per response. Codex distinguishes same-millisecond calls across models.
+
 ## 0.4.3
 
 ### 中文

@@ -100,6 +100,7 @@ The plugin checks for client directories before opt-in. Enabled sources read loc
 - Each session prefers its newest format generation, but when that one is empty, shorter than what was already counted, or unreadable, the more complete one is kept so history never drops to zero (the panel then says "N log(s) unreadable"); when both `.jsonl` and `.jsonl.zstd` exist for the same version the newer file wins; older generations are never double-counted, and uncompressed logs (`compression: none`) are read too;
 - History read before a log disappeared stays counted and is flagged as missing from disk (the panel and Verify both say so); the DSH cache format is v11 (`index.json`, reading v6–v10 for compatibility and staying read-only on newer versions; external sources use `external-index.json` v1); a host timezone change re-reads the logs into the right days;
 - Verify re-counts every log and compares per session: `Verified · …` when it matches; cached history whose log is gone is named separately (`N log(s) gone`) instead of a fake diff; with no session log folder at all it reports `Verify skipped`; only a real unexplained amount shows `Diff … tokens`.
+- Verify compares input, cache reads and writes, output, reasoning and cache reporting coverage per session. It flags differences even when total tokens and call counts match.
 
 </details>
 
