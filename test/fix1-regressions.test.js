@@ -397,7 +397,7 @@ test('P2-1: a partially reported cache hit rate uses only the reporting calls', 
     assert.equal(coverage.calls, 2)
     assert.equal(coverage.withCounters, 1)
     assert.equal(coverage.prompt, 100, 'only the reporting call contributes a denominator')
-    assert.equal(hitRateText(totals, coverage), '≈100%', 'the unknown call must not be counted as a miss (was ≈9%)')
+    assert.equal(hitRateText(totals, coverage), '100%（已报 1/2）', 'the unknown call must not be counted as a miss')
     // 全部上报时没有「≈」，仍是精确值；一笔都没上报时是「—」。
     assert.equal(hitRateText({ ...totals, input: 100, cached: 0 }, { calls: 1, withCounters: 1, prompt: 100 }), '0%')
     assert.equal(hitRateText(totals, { calls: 2, withCounters: 0, prompt: 0 }), '—')

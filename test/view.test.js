@@ -65,7 +65,9 @@ test('usageView: five aligned cards in the requested order', async () => {
       assert.equal(headline.style.size, 'body')
       assert.ok(headline.spans.some((span) => typeof span.text === 'string' && span.text.includes('tokens')))
       const kv = card.children.find((c) => c.type === 'keyValue')
-      const labels = kv.items.map((item) => item.label)
+      const panel = usageData(ledger, { sessionId: 'session-aaa' })
+      const labels = kv.items.map(({label}) => typeof label === 'string'
+        ? label : label.$.split('.').slice(1).reduce((data, key) => data[key], panel))
       // Every card starts with the same four aligned rows.
       assert.deepEqual(labels.slice(0, 4), ['命中率', '调用（次）', '输入合计', '输出'])
       assert.ok(kv.items.every((item) => item.value.$ !== undefined))
@@ -105,7 +107,7 @@ test('usageData: windows, averages over days with calls, chart series and models
     assert.equal(data.session.inputTotal, '6.06k')
     assert.equal(data.session.calls, '3')
     assert.equal(data.session.reasoning, '—') // engine reported no reasoning tokens
-    assert.equal(data.month.hit, '99%')
+    assert.equal(data.month.hit, '99.01%')
     assert.equal(data.month.days, '1') // every call in this fixture is "today"
     assert.equal(data.month.daily, '6.09k') // average over the days that have calls
     assert.equal(data.week.days, '1')
@@ -325,13 +327,17 @@ test('cache hit rate is per chat: a relay chat shows a dash on a mixed host', as
     const relay = usageData(ledger, { sessionId: 'session-ccc' }, 'zh-CN')
     assert.equal(official.session.hit, '90%')
     assert.equal(relay.session.hit, '—', 'relay chat must not read as a 0% cache hit rate')
-    assert.match(relay.all.hit, /^≈\d/, 'a mixed ledger shows an approximate rate, not a fake 0%')
-    assert.match(relay.today.hit, /^≈\d/)
+    assert.equal(relay.all.hit, '90%')
+    assert.equal(relay.all.hitLabel, '已报命中率')
+    assert.equal(relay.all.callsLabel, '已报 / 总调用')
+    assert.equal(relay.all.calls, '1/2')
+    assert.equal(relay.today.hit, relay.all.hit)
+    assert.equal(usageData(ledger, {}, 'en-US').all.hitLabel, 'Reported hit rate')
     const relayNotes = turnNoteData(ledger, { sessionId: 'session-ccc' }, 'zh-CN')
     assert.equal(relayNotes['1'].text, '110', 'no fabricated hit rate on its turn note')
     const officialNotes = turnNoteData(ledger, { sessionId: 'session-aaa' }, 'zh-CN')
     assert.match(officialNotes['1'].text, /命中90%/)
-    assert.ok(summaryText(ledger, { sessionId: 'session-ccc' }, 'zh-CN').includes('命中率 ≈'))
+    assert.ok(summaryText(ledger, { sessionId: 'session-ccc' }, 'zh-CN').includes('命中率 90%（已报 1/2）'))
   } finally {
     ledger.dispose()
     rmSync(home, { recursive: true, force: true })

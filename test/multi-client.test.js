@@ -166,15 +166,14 @@ test('multi-client: unified aggregation, filtering, client share, DSH-only sessi
     assert.equal(agyData.all.total, '3k')
     assert.deepEqual(agyData.modelRows, [['Gemini Neon (XHigh)', '反重力', '3k']])
 
-    // View has segmented filter + client share card in 'all' view
+    // View has dropdown filter + client share card in 'all' view
     const viewAll = usageView({ sessionId: 'session-main' }, { locale: 'zh-CN' }, {
       sources: ledger.availableSources(),
       selectedSource: 'all',
       externalEnabled: true,
-      codexEnabled: true,
-      antigravityEnabled: true,
+      clients: ledger.externalConfig().sources,
     })
-    assert.equal(viewAll.children[0].type, 'segmented')
+    assert.equal(viewAll.children[0].type, 'select')
     assert.deepEqual(viewAll.children[0].options.map((o) => o.label), ['全部', 'DSH', 'Codex', '反重力'])
     assert.ok(viewAll.children.some((c) => c.type === 'stack' && c.style?.background === 'indigo'), 'client share card shown in all view')
 
@@ -379,7 +378,7 @@ test('multi-client: opt-in privacy disclosure and host panel actions (enable, fi
     const beforeView = panel.view({ sessionId: 'session-main' }, { locale: 'zh-CN' })
     const beforeData = pull({ sessionId: 'session-main' })
     assert.equal(beforeData.all.total, '3k', 'external sources must not be scanned before opt-in')
-    const collapsible = beforeView.children.find((c) => c.type === 'collapsible')
+    const collapsible = beforeView.children.at(-1)
     assert.ok(collapsible, 'disclosure section must exist')
     assert.equal(collapsible.expanded, true, 'auto-expands on first detection so user sees scope disclosure')
     assert.ok(collapsible.children[0].text.includes('.codex/sessions'))
@@ -396,7 +395,7 @@ test('multi-client: opt-in privacy disclosure and host panel actions (enable, fi
 
     // After opt-in: all = 3k + 4k + 2k = 9k, filter bar has all 4 options
     const afterView = panel.view({ sessionId: 'session-main' }, { locale: 'zh-CN' })
-    assert.equal(afterView.children[0].type, 'segmented')
+    assert.equal(afterView.children[0].type, 'select')
     assert.deepEqual(afterView.children[0].options.map((o) => o.value), ['all', 'dsh', 'codex', 'antigravity'])
     const allData = pull({ sessionId: 'session-main' })
     assert.equal(allData.all.total, '9k')

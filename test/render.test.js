@@ -49,8 +49,12 @@ test('usageView: one panel with the image at the bottom and four actions', () =>
   const image = collect(view, 'image')[0]
   assert.deepEqual(image.src, { $: 'data.imageSrc' })
   assert.deepEqual(image.aspect, { $: 'data.imageAspect' })
-  const actions = collect(view, 'actions')[0].items.map((item) => item.action)
-  assert.deepEqual(actions, ['copy', 'export', 'verify', 'refresh'])
+  const menu = collect(view, 'list')[0]
+  assert.deepEqual(menu.items.map((item) => item.action), ['copy', 'export'])
+  const maintenance = collect(view, 'collapsible')[0]
+  assert.equal(maintenance.expanded, false)
+  assert.deepEqual(collect(maintenance, 'actions')[0].items.map((item) => item.action), ['verify', 'refresh'])
+  assert.ok(collect(view, 'actions').every(group => group.items.length <= 2))
   assert.ok(JSON.stringify(view).length < 32 * 1024)
 })
 

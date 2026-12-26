@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 中文
 
-给 [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) 手机 App 的原生多客户端 Token 用量插件：输入框上方的状态条、对话「插件」页签里的面板、每条回复的用量脚注，还能生成一张用量卡片。默认统计本机 DSH 会话日志，并可选开启 **Codex CLI** 与 **Antigravity CLI（反重力）** 本机历史用量统计，支持统一汇总、按客户端筛选与各客户端占比。状态条尾部还会跟一个 DeepSeek 峰谷价标签，点开有价目表。数字全部来自本机会话记录，运行时不联网、不估算。
+给 [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) 手机 App 的原生多客户端 Token 用量插件：输入框上方的状态条、对话「插件」页签里的面板、每条回复的用量脚注，还能生成一张用量卡片。默认统计本机 DSH 会话日志，并可选开启 **Codex CLI**、**Antigravity CLI（反重力）** 与 **Claude Code** 本机历史用量统计，支持统一汇总、按客户端筛选与各客户端占比。状态条尾部还会跟一个 DeepSeek 峰谷价标签，点开有价目表。数字全部来自本机会话记录，运行时不联网、不估算。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg" width="300" alt="在 dsh-go App 侧栏「插件」页签里的实际样子">
@@ -19,7 +19,7 @@
 | 位置 | 内容 |
 |---|---|
 | 状态条 | `本对话 8.8M · 今日 245M · 谷价`，尾部跟 DeepSeek 峰谷价（图标随状态换成金币 / 警示），点开面板 |
-| 面板 | 入口筛选 `[ 全部 ] [ DSH ] [ Codex ] [ 反重力 ]`（未安装自动隐藏）；累计 / 客户端占比 / 本对话（DSH）/ 今日 / 近 7 天 / 近 30 天；命中率、日均、覆盖天数；今日模型（标注官方 / 中转 / 订阅 / Codex / 反重力来源） |
+| 面板 | 下拉切换全部、DSH 和已检测并启用的客户端；累计 / 客户端占比 / 本对话（DSH）/ 今日 / 近 7 天 / 近 30 天；命中率、日均、覆盖天数；今日模型（标注官方 / 中转 / 订阅 / Codex / 反重力 / Claude 来源） |
 | 峰谷价面板 | 当前计费、下次切换时刻，flash / pro 按输入 / 缓存命中 / 输出列出谷价与峰价（中文界面人民币，英文界面美元） |
 | 回合脚注 | 每条回复这一轮的 tokens 与缓存命中（中转完全不报缓存计数时只显示 tokens） |
 | 生成图片 | 主机异步画一张竖版卡片，直接显示在面板底部（未生成时是占位图），截图分享（需要 `python3` + Pillow）；每张卡只显示在生成它的对话里 |
@@ -46,12 +46,13 @@ dsh plugin --profile web add dsh-go-token-usage
 - **需要 dsh-go 桥接**：原生界面只在带桥接的主机上显示——手机本机引擎自带；远程主机用 `npx dsh-go-token-usage install` 装（会从上游 GitHub 下载桥接）。经 **DSH Remote** 连接时不显示。
 - **装完要重读**：在 App 里切一下主机（或重开 App）；之后改清单（`package.json`）自动生效，改 `lib/` 里的代码要重启引擎。
 - **生成图片**：主机需要 `python3` + Pillow 和一个中文字体（Noto CJK / 文泉驿 / 微软雅黑 / PingFang 任一；完全找不到中文字体时会自动改用英文标签出图，不会显示方块）；没有 Python/Pillow 会提示；python 在非常规位置时可用 `DSH_TOKEN_USAGE_PYTHON=<绝对路径>` 指定（覆盖值和 PATH 里的同名程序一样要过所有者/祖先可写检查：不是绝对路径、或被第三方可替换的解释器不会被采用）；出图走延后效果，慢一点也不会丢点按。图片只显示在生成它的对话里，文件留在本机插件包 `assets/`（最近 3 张，且不会删掉其它对话正在显示的图），App 里不能长按保存，截图分享。
-- **只算本机（支持多客户端可选接入）**：默认只统计本机 `$DSH_HOME` 的 DSH 会话，换主机各算各的；子智能体计入「窗口 / 累计」，不计入「本对话」。外部数据源（**Codex CLI** 和 **Antigravity CLI**）为**可选功能**：首次开启前会在面板底部明确告知只读扫描路径，需手动点按开启（或通过环境变量 `DSH_TOKEN_USAGE_SOURCES=all|codex,antigravity` / 插件配置开启）；开启后顶部出现客户端筛选与各客户端占比，「本对话」仍保持当前 DSH 会话语义，未安装的客户端自动隐藏。
-- **自定义目录与环境变量**：Codex 默认读 `${CODEX_HOME:-~/.codex}/sessions/**/*.jsonl`（可用 `DSH_TOKEN_USAGE_CODEX_DIR` 直接覆盖）；Antigravity 默认读 `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/conversations/*.db`（可用 `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR` 直接覆盖），严格只读打开、兼容 WAL 模式，不影响正在运行的客户端。
+- **只算本机（支持多客户端可选接入）**：默认只统计本机 `$DSH_HOME` 的 DSH 会话，换主机各算各的；子智能体计入「窗口 / 累计」，不计入「本对话」。外部数据源（**Codex CLI**、**Antigravity CLI** 和 **Claude Code**）为**可选功能**：面板底部列出默认路径，支持单独或全部开启（或通过环境变量 `DSH_TOKEN_USAGE_SOURCES=all|codex,antigravity,claude` / 插件配置开启）；开启后顶部出现客户端筛选与各客户端占比，「本对话」仍保持当前 DSH 会话语义，未安装的客户端自动隐藏。
+- **自动检测**按本机日志目录识别客户端。升级保留原选择，已开启旧版统计的用户可以在「客户端管理」单独开启 Claude。已计入的历史在原文件消失后继续保留。面板底部可点「复制统计」「生成图片」，展开「核对与刷新」可重新对账。
+- **自定义目录与环境变量**：Codex 默认读 `${CODEX_HOME:-~/.codex}/sessions/**/*.jsonl`（可用 `DSH_TOKEN_USAGE_CODEX_DIR` 直接覆盖）；Antigravity 默认读 `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/conversations/*.db`（可用 `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR` 直接覆盖），严格只读打开、兼容 WAL 模式，不影响正在运行的客户端。Claude Code 默认读 `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/**/*.jsonl`（可用 `DSH_TOKEN_USAGE_CLAUDE_DIR` 覆盖）。
 - **清晰区分三态边界**：面板和客户端占比表明确区分「没有数据」「读取失败」「确实为零」与「未检测到」；单个客户端目录损坏或缺少内置 `node:sqlite` 时只会标记该端异常，不影响其他客户端与面板运行。
 - **第一次慢几秒**：首次运行要扫一遍历史会话（约 5~10 秒，取决于日志大小），面板数字会稍后出现。首次冷扫会把每个 zstd 日志文件整体读入内存（解压本身是流式的），内存峰值约等于最大单个日志文件大小（默认单文件上限 128MB）。
 - **面板会说明数据边界**：目录读不了时提示「N 个目录读不了，新日志可能没计入」；缓存记录损坏时提示「N 条缓存记录损坏，历史可能不全」。
-- **命中率口径**：全部调用都上报 cache 计数时显示精确值；只有部分上报（比如个别中转）显示 `≈xx%`（按已上报部分估算，不再整段变「—」）；完全没上报才显示「—」。引擎不报推理 tokens 时推理显示「—」。
+- **命中率**按有完整计数的调用计算，缓存读取 ÷（未缓存输入 + 缓存读取 + 缓存写入），最多显示两位小数。部分上报时标为「已报命中率」，下方「已报 / 总调用」显示统计范围。没有可用输入时显示「—」。旧缓存会优先从日志补算，缺少分母又无法恢复的记录保留用量，计算命中率时同时排除其读取量和输入量。
 - **日志没了也不会静默清零**：扫过的历史留在本地缓存里，日志被引擎清理或手动删掉后照常计入，面板注明「N 个日志已不存在，历史按缓存保留」；插件从没扫到过的日志（比如装插件前就清掉的）无法恢复，面板会写明「本机没有会话日志，只含实时调用」，而不是悄悄显示 0。换 `$DSH_HOME` 等于换一套账本；日期按主机本地时区分天。
 
 ## 兼容
@@ -78,7 +79,7 @@ dsh plugin --profile web add dsh-go-token-usage
 
 ## 隐私
 
-不读账号、密钥、OAuth 令牌或任何凭据；运行时不联网（首次安装时安装器会联网下载 dsh-go 桥接）。DSH 只读 `$DSH_HOME/sessions` 里的 usage 计数和模型名；外部数据源默认关闭，用户确认开启后仅以只读方式提取 Codex `~/.codex/sessions/**/*.jsonl` 的 `token_count` 计数和模型名，以及 Antigravity `~/.gemini/antigravity-cli/conversations/*.db` 中 `gen_metadata` / `steps` 的 `ModelUsageStats` 计数、模型与时间戳，不保存聊天正文、不上传数据；导出的图片和独立外部缓存（`$DSH_HOME/cache/dsh-go-token-usage/external-index.json` 与 `external-config.json`，权限 `0600`）只存在本机。
+未开启外部统计时只检测目录是否存在及能否访问。开启后只读对应的本机会话日志，缓存统计数字、时间、模型名、文件信息和去重标识，不保存聊天正文，不访问凭据。运行时不联网。
 
 <details>
 <summary>细节与已知边界</summary>
@@ -87,6 +88,7 @@ dsh plugin --profile web add dsh-go-token-usage
   - **DSH**：与引擎 `tokenUsage` 投影一致；
   - **Codex CLI**：从 `event_msg` (`payload.type = "token_count"`) 的 `total_token_usage` 做单调差分（自动去重、过滤压缩上下文估算、处理累计值回退与 fork/subagent 继承前缀），把 `cached_input_tokens` 从 `input_tokens` 拆出避免双计，模型取自 `turn_context`；
   - **Antigravity CLI**：通过 Node 内置 `node:sqlite` 只读访问 `conversations/*.db`（兼容活跃 WAL），解析 `gen_metadata` 的 Protobuf `ModelUsageStats`（`cache_read_tokens` 独立于未缓存 `input_tokens`，`thinking` 与 `response` 已含在 `output_tokens` 内），通过 `steps.metadata` 按 `response_id` 精确归属时间戳并去重，同时校验 `.db` 与 `.db-wal` 指纹做增量扫描；
+  - **Claude Code** 读取项目和子代理日志中的 assistant 用量，缓存读取与创建分开计算。相同消息 ID 的多个内容块取最后一份有效计数，跨文件按响应去重。
 - 重试/失败的模型调用也计入（引擎同样计入）：取该次 `assistant/attempt` 流里最后一个 usage 样本；同一轮同一步的重复结算按「替换」处理，`llm/retry-started` 之后的结算算新调用；压缩摘要调用不计（引擎也不计）；
 - 「本对话」只算当前会话自身，子智能体计入窗口与累计；
 - fork/seed 会话的继承前缀按 `session/end-seed` 跳过，不重复计；如果父会话日志已不在本机，这部分用量不会凭空补回来；

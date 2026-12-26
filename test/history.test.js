@@ -66,6 +66,9 @@ test('a log re-created shorter after it disappeared keeps the counted history', 
     await ledger.refresh()
     assert.equal(tokens(ledger), 341, 'the shorter re-created file must not drop billed history')
     assert.equal(ledger.sourceState().lostFiles, 0)
+    const recount = await ledger.recount()
+    assert.equal(ledger.compareRecount(recount).shorterFiles, 1)
+    assert.match(verifyLine(ledger, recount, "zh"), /日志变短/)
     ledger.dispose()
   } finally {
     rmSync(h.root, { recursive: true, force: true })
@@ -181,8 +184,9 @@ test('unknown cache coverage only affects the windows it covers', async () => {
     assert.equal(ledger.sessionCacheKnown('session-aaa'), true)
     assert.equal(ledger.allCacheKnown(), false, 'the whole ledger still has an unknown day')
     const data = usageData(ledger, { sessionId: 'session-aaa' }, 'zh-CN')
-    assert.equal(data.today.hit, '91%')
-    assert.match(data.all.hit, /^≈\d/, 'partial coverage shows an approximate rate')
+    assert.equal(data.today.hit, '90.91%')
+    assert.equal(data.all.hit, '90.91%')
+    assert.equal(data.all.calls, '1/2')
     ledger.dispose()
   } finally {
     rmSync(h.root, { recursive: true, force: true })
@@ -355,4 +359,41 @@ test('a call-count-only mismatch still shows up in Verify', async () => {
   } finally {
     rmSync(h.root, { recursive: true, force: true })
   }
+})
+
+test('legacy denominators: infer complete days, exclude both sides of missing mixed days, rescan surviving logs', async t => {
+  const h = home()
+  t.after(() => rmSync(h.root, { recursive: true, force: true }))
+  const unknown = JSON.parse(call(2, 2, 1, 400, 0, 10))
+  delete unknown.data.usage.cacheReadTokens
+  writeFileSync(h.zstd, frame([header(), call(1, 1, 1, 20, 80), JSON.stringify(unknown)]))
+  const options = { home:h.root, now:() => NOW }
+  const first = new UsageLedger(options)
+  await first.refresh()
+  first.dispose()
+  const index = join(h.root, 'cache', 'dsh-go-token-usage', 'index.json')
+  const cache = JSON.parse(readFileSync(index, 'utf8'))
+  const mixed = cache.files[h.zstd]
+  delete mixed.cachePrompt
+  delete mixed.cachePromptTurns
+  const day = Object.keys(mixed.days)[0]
+  const full = { input:60, cached:40, cacheWrite:0, output:5, reasoning:0, calls:1 }
+  cache.files['/gone/full'] = { id:'full', days:{[day]:full}, turns:{1:full}, cacheDays:{[day]:1}, cacheTurns:{1:1}, missing:true }
+  cache.files['/gone/mixed'] = { ...mixed, id:'unavailable', missing:true }
+  writeFileSync(index, JSON.stringify(cache))
+  const ledger = new UsageLedger(options)
+  t.after(() => ledger.dispose())
+  assert.equal(usageData(ledger, {}).all.hit, '40%')
+  assert.equal(usageData(ledger, {}).all.calls, '1/5')
+  assert.equal(ledger.turnCacheCoverage('full', 1).prompt, 100)
+  await ledger.refresh()
+  const result = usageData(ledger, {sessionId:'aaa'})
+  assert.equal(result.all.hit, '60%')
+  assert.equal(result.all.calls, '2/5')
+  assert.equal(result.today.hit, result.all.hit)
+  assert.equal(result.session.hit, '80%')
+  assert.equal(result.session.calls, '1/2')
+  assert.equal(ledger.allTime().cached, 200)
+  assert.equal(ledger.allCacheCoverage().excludedReads, 80)
+  assert.equal(ledger.allCacheCoverage().prompt, 200)
 })

@@ -219,3 +219,39 @@ test('codex: damaged lines, corrupt files, missing dir, and env resolution', asy
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('Codex missing cumulative read fields never cause a rollback, false miss or inherited hit', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-gaps-'))
+  t.after(() => rmSync(root, {recursive:true, force:true}))
+  const file = join(root, 'usage.jsonl')
+  const block = (n, reads) => ({input_tokens:100*n, output_tokens:10*n, total_tokens:110*n, cached_input_tokens:reads, cache_write_input_tokens:0})
+  writeFileSync(file, [
+    tcLine(block(1, 80), block(1, 80), DAY1, 1),
+    tcLine(block(2), block(1, 30), DAY1, 2),
+    tcLine(block(3, 150), block(1, 40), DAY1, 3),
+    tcLine(block(4), undefined, DAY1, 4),
+    tcLine(block(5, 240), undefined, DAY1, 5),
+  ].join('\n'))
+  const {record, events} = await parseCodexLog(file, {rootDir:root})
+  assert.equal(totalTokens(record.totals), 550)
+  assert.equal(record.totals.cached, 150)
+  assert.deepEqual(events.map(e=>e.cacheCounters), [true,true,true,false,false])
+  assert.equal(record.cachePrompt[dayKey(DAY1)], 300)
+})
+
+test('Codex reconciles standalone usage with the next cumulative event', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-standalone-'))
+  t.after(() => rmSync(root, {recursive:true, force:true}))
+  const file = join(root, 'usage.jsonl')
+  const block = n => ({input_tokens:100*n, output_tokens:10*n, cached_input_tokens:60*n, total_tokens:110*n})
+  writeFileSync(file, [
+    tcLine(block(1), block(1), DAY1, 1),
+    tcLine(null, block(1), DAY1 + 1, 2),
+    tcLine(null, block(1), DAY1 + 1, 3),
+    tcLine(block(3), block(1), DAY1 + 2, 4),
+  ].join('\n'))
+  const { record } = await parseCodexLog(file, {rootDir:root})
+  assert.equal(totalTokens(record.totals), 330)
+  assert.equal(record.totals.calls, 3)
+  assert.equal(record.totals.cached, 180)
+})
