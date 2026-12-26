@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { UsageLedger } from '../lib/ledger.js'
@@ -119,4 +119,46 @@ test('splitLines enforces byte limits inside chunks, across boundaries and at EO
   const chunks = [Buffer.from('oversize\n好\n123'), Buffer.from('4\n5\n6')]
   assert.deepEqual(await Array.fromAsync(splitLines(chunks, {maxLineBytes:3})), ['好','5','6'])
   await assert.rejects(Array.fromAsync(splitLines(chunks, {maxLines:4})), /too many/)
+})
+
+test('moving Claude logs in either sort direction preserves one copy across reload and append', async t => {
+  const {file, root, options} = fixture(t)
+  options.env.DSH_TOKEN_USAGE_SOURCES = 'claude'
+  writeFileSync(file, row('original'))
+  const initial = new UsageLedger(options)
+  await initial.refresh()
+  initial.dispose()
+  const first = new UsageLedger(options)
+  const moved = join(root, 'a.jsonl')
+  renameSync(file, moved)
+  await first.refresh()
+  assert.equal(first.allTime().calls, 1)
+  assert.equal(first.compareRecount(await first.recount('claude')).unexplainedTokens, 0)
+  first.dispose()
+  const next = new UsageLedger(options)
+  t.after(() => next.dispose())
+  assert.equal(next.allTime().calls, 1)
+  renameSync(moved, file)
+  appendFileSync(file, '\n' + row('new'))
+  await next.refresh()
+  assert.equal(next.allTime().calls, 2)
+  assert.equal(next.compareRecount(await next.recount('claude')).unexplainedTokens, 0)
+})
+
+test('Claude duplicate becomes billable again when the owning log is rewritten', async t => {
+  const {file, root, options} = fixture(t)
+  options.env.DSH_TOKEN_USAGE_SOURCES = 'claude'
+  const owner = join(root, 'a.jsonl')
+  writeFileSync(owner, row('first'))
+  writeFileSync(file, row('first'))
+  const first = new UsageLedger(options)
+  await first.refresh()
+  assert.equal(first.allTime().calls, 1)
+  first.dispose()
+  writeFileSync(owner, row('replacement'))
+  const next = new UsageLedger(options)
+  t.after(() => next.dispose())
+  await next.refresh()
+  assert.equal(next.allTime().calls, 2)
+  assert.equal(next.compareRecount(await next.recount('claude')).unexplainedTokens, 0)
 })
