@@ -57,9 +57,9 @@ The installer also accepts three subcommands — `bridge` (bridge only), `plugin
 
 ## Compatibility
 
-- Plugin host half: DSH `0.2.1-rc.2` – `0.2.x` (`assistant/attempt`, `message.source`, `session/end-seed` exist since 0.2.1-rc.2); tested on DSH 0.2.2-rc.1;
-- the native surfaces additionally need the dsh-go bridge (adapted and verified against `@deepseek-ai/dsh-web-app@0.2.2-rc.1`): the phone's own engine ships it, the installer adds it to a remote host;
-- Node 22.19+ (uses the `zlib` zstd decoder; DSH 0.2.2 itself requires Node 24.9+);
+- Plugin host half: DSH `^0.3.0-rc.2` (`assistant/attempt`, `message.source`, `session/end-seed` log fields remain compatible back to `0.2.1-rc.2`); tested on DSH `0.3.0-rc.2`;
+- the native surfaces additionally need the dsh-go bridge (verified against `dsh-go-bridge` 0.4.0): the phone's own engine ships it, the installer adds it to a remote host;
+- Node 22.19+ (uses the `zlib` zstd decoder; the Antigravity CLI adapter additionally uses built-in `node:sqlite`; DSH 0.3 itself requires Node 24.9+);
 - native surfaces do not show over DSH Remote connections (app limitation).
 
 ## Special environments (rooted Android / proot / wireless debugging)
@@ -93,12 +93,12 @@ The plugin checks for client directories before opt-in. Enabled sources read loc
 - "This chat" counts the session itself; subagent calls count in the windows and the total;
 - Fork/seed logs skip the inherited prefix (the `session/end-seed` marker), so nothing is counted twice; if the parent's own log is gone from this host, that prefix is not restored;
 - Sessions are deduplicated by id: moving/copying `$DSH_HOME`, or one session appearing in two project directories, counts once;
-- The scan never trusts `readdir`'s `d_type` (Android proot/FUSE can report a regular file as a symlink): types come from `stat` and links are followed, so proot environments count normally;
+- The scan never trusts `readdir`'s `d_type` (Android proot/FUSE can report a regular file as a symlink): types come from `stat` and symlinks inside the configured root (including a symlinked root itself) are followed while internal escaping symlinks are refused, so proot environments count normally;
 - Logs are parsed zstd-frame by zstd-frame as a stream: decompressed memory stays bounded (the compressed file itself is read whole) and huge single frames are decoded incrementally;
 - A relay that omits cache counters shows a dash instead of a fake 0%; unreported reasoning shows a dash too;
 - The first run scans existing sessions (~5–10 s, depending on log size), then only changed files are read; the cache in `$DSH_HOME/cache/dsh-go-token-usage/index.json` holds numbers, model names, local session-file paths and live calls not yet flushed to disk;
 - Each session prefers its newest format generation, but when that one is empty, shorter than what was already counted, or unreadable, the more complete one is kept so history never drops to zero (the panel then says "N log(s) unreadable"); when both `.jsonl` and `.jsonl.zstd` exist for the same version the newer file wins; older generations are never double-counted, and uncompressed logs (`compression: none`) are read too;
-- History read before a log disappeared stays counted and is flagged as missing from disk (the panel and Verify both say so); the cache is version 8, so an older build ignores it and rescans instead of double-counting; a host timezone change re-reads the logs into the right days;
+- History read before a log disappeared stays counted and is flagged as missing from disk (the panel and Verify both say so); the DSH cache format is v11 (`index.json`, reading v6–v10 for compatibility and staying read-only on newer versions; external sources use `external-index.json` v1); a host timezone change re-reads the logs into the right days;
 - Verify re-counts every log and compares per session: `Verified · …` when it matches; cached history whose log is gone is named separately (`N log(s) gone`) instead of a fake diff; with no session log folder at all it reports `Verify skipped`; only a real unexplained amount shows `Diff … tokens`.
 
 </details>

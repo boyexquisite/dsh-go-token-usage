@@ -1,5 +1,23 @@
 # Changelog / 更新日志
 
+## 0.4.2
+
+### 中文
+
+- **Codex 增量与基线修复**：累计快照间断省略可选字段时保留 `cached` / `cache_write` / `reasoning` / `total` 高水位基线，并用匹配的 `last_token_usage` 同步推进基线，避免重复计入历史累计；修复 fork 会话先出现独立 `last_token_usage`、后出现累计快照时误计父会话前缀的问题（升 `CODEX_PARSER_VERSION = 3` 自动重扫自愈）。
+- **Claude & Antigravity 去重与核对**：Claude 仅在活文件真正重读并接管全部 `responseIds` 后才将已删旧记录标为别名，副本临时损坏/不可读时不再永久丢历史；补齐首行 UTF-8 BOM 剥离、非 `assistant` 大行快速跳过，并将 `skipResponseIds` 移至校验之后。Antigravity 补记 `skippedResponseIds` 支持拥有者重写后自动恢复，且跨库去重结果保存重启后不再被磁盘旧值复活。外部 `recount` 改为两阶段去重并归属抵扣与已删拥有者共享的响应，消除两类 Verify 假差。
+- **DSH 旧缓存与软链边界**：修复旧混合日（已排除命中率）遇实时同槽重结算打出负 `reads` 污染同日命中率的问题；`restorePrompts` 拦截 `count=0` 且 `cached>0` 的异常旧桶，变短日志补齐缺失的 `cacheDays`/`cacheTurns` 并落盘避免重复轮询。允许 `$DSH_HOME/sessions` 整体软链到外部目录，同时继续拦截内部逃逸链接；修复 `isUnder([''])` 空目录穿透、`discoverJsonlFiles` 的 `realpath` 异常兜底，以及切换已启用外部源目录时重载对应缓存。
+- **手机端显示与交互**：回合脚注改为 5 级优雅降级（部分上报回合在 16 字上限内保留命中率与部分标记）；大调用覆盖比压缩为紧凑格式（如 `106k/107k`，压缩碰撞时自动回退精确整数）；检测到多个未启用客户端时折叠标题完整提示；关掉当前筛选客户端时清理陈旧筛选器；多源「全部」未完成首扫前 `historyNote` 与单源保持一致。
+- **文档与测试**：新增 `test/fix3-regressions.test.js`（11 组回归测试），整理历史变更记录并同步 README 兼容与缓存格式说明。
+
+### English
+
+- **Codex deltas & baselines**: preserve high-water baselines for `cached`, `cache_write`, `reasoning`, and `total` across snapshots that omit optional counters, advance baselines when a matching `last_token_usage` fills a gap, and strip inherited fork prefixes even when a standalone `last_token_usage` precedes the first cumulative total (`CODEX_PARSER_VERSION = 3` triggers automatic rescan).
+- **Claude & Antigravity dedupe & Verify**: Claude only retires a deleted record after surviving files actually re-read and take ownership of every response ID (no permanent history loss if a duplicate temporarily fails to read); strips leading UTF-8 BOM, fast-skips large non-assistant lines, and validates lines before skipping. Antigravity now tracks `skippedResponseIds` for rewrite recovery and keeps cross-DB deduplicated records across cache merges. External `recount` runs two-phase deduplication and attributes shared responses held by missing owners, fixing two classes of false Verify diffs.
+- **DSH legacy cache & symlink boundaries**: unbooking a live re-settlement on an excluded legacy mixed day now adjusts `unknown*`/`excludedReads*` instead of corrupting sibling hit rates; `restorePrompts` flags impossible `count=0, cached>0` buckets; shorter DSH logs persist cleared `missing` flags and initialized coverage maps. Symlinked `$DSH_HOME/sessions` roots are allowed while internal escaping symlinks stay blocked; hardened `isUnder([''])`, `discoverJsonlFiles` `realpath` errors, `consent: null` preservation, and cache reloads on external directory switch.
+- **Mobile UI & interactions**: 5-tier graceful fallback for partial-coverage turn notes (keeps hit rates inside the 16-char limit); compact coverage ratios (e.g. `106k/107k`, falling back to exact integers when rounding would collide); list all detected disabled clients in the collapsible label; clear stale filters when toggling off the active client; keep unscanned multi-source `historyNote` silent until first scan.
+- **Docs & tests**: added `test/fix3-regressions.test.js` (11 regression suites), archived historical unreleased changelog sections, and updated README compatibility/cache details.
+
 ## 0.4.1
 
 - 将复制统计、生成图片、核对和刷新收进默认折叠的「常用操作」，减少手机面板占用的空间。
@@ -25,9 +43,9 @@
   那是发布流水线自己的缺口（`pretest` 依赖 typescript 而 publish 没装），与上游无关，
   撤掉会让下一次发版再挂一次。
 
-## 未发布（多客户端 Token 统计：DSH + Codex CLI + Antigravity CLI）
+### 2026-12-22 · 多客户端 Token 统计（DSH + Codex CLI + Antigravity CLI，已随 0.3.9 发布）
 
-### 中文
+#### 中文
 
 - 架构：将数据源拆分为独立适配器目录 `lib/sources/`（`dsh.js`、`codex.js`、`antigravity.js`、`common.js`），并在 `lib/tally.js` 定义统一内部事件格式与归一化口径（`input` 未缓存输入、`cacheRead`、`cacheWrite`、`output` 含推理、`reasoning` 推理子集、`total` 不重复累加缓存或推理）。DSH 原有去重、继承前缀跳过、重试槽替换、实时记账与 `index.json`（v11）缓存格式完全不变。
 - 新增 **Codex CLI** 数据源（`lib/sources/codex.js`）：
@@ -45,7 +63,7 @@
   - 所有时间窗口、今日模型排行、7 天趋势图、复制统计、核对与 PNG 图片导出均支持按客户端筛选；「本对话」保持原有 DSH 语义；明确区分「没有数据」「读取失败」「确实为零」和「未检测到」。
 - 测试与验证：保留全部 273 条既有测试，新增 `test/source-codex.test.js`、`test/source-antigravity.test.js`、`test/multi-client.test.js`（全部使用合成脱敏数据），并通过本机三端真实数据只读交叉验证与 `check.mjs --load` 体检。
 
-### English
+#### English
 
 - Architecture: split sources into dedicated adapters under `lib/sources/` (`dsh.js`, `codex.js`, `antigravity.js`, `common.js`) with a unified normalized event model in `lib/tally.js` so cache reads and reasoning tokens are never double-counted. Existing DSH accounting, live tracking, and `index.json` (v11) format remain unchanged.
 - Added **Codex CLI** adapter (`lib/sources/codex.js`): reads `~/.codex/sessions/**/*.jsonl` (honoring `CODEX_HOME`, `DSH_TOKEN_USAGE_CODEX_DIR`, and custom dir options) via streaming JSONL, computes monotonic deltas from `token_count.total_token_usage` (deduplicating repeated events, compaction echoes, rollbacks, forked/subagent prefixes, and cross-day boundaries), separates cached input from `input_tokens`, and reads models from `turn_context`.
@@ -54,9 +72,9 @@
 - UI & export: adds a `[ All ] [ DSH ] [ Codex ] [ Antigravity ]` client filter (hiding uninstalled clients), client share chart & breakdown in the "All" view, filtered windows/models/charts/copy/PNG export, DSH-scoped "This chat", and distinct reporting for no-data, read-failed, true-zero, and not-detected states.
 - Tests & verification: kept all 273 existing tests, added synthetic sanitized test suites (`test/source-codex.test.js`, `test/source-antigravity.test.js`, `test/multi-client.test.js`), passed `npm test` (including pretest checks) and `check.mjs --load`, and cross-verified read-only against local host data.
 
-## 未发布（2026-12-12 全量审计）
+### 2026-12-12 · 全量审计（已随 0.3.9 发布）
 
-### 中文
+#### 中文
 
 - 性能：扫描证明「这一趟没有解析任何日志，也没改动 record 的 alias / missing 状态」时不再跑
   `#rebuild()`。聚合是 `records + pending` 的纯函数，而 `pending` 只按 `rec.lastSeq` 修剪——
@@ -105,7 +123,7 @@
   （缓存 2 次/轮 vs 不缓存 5 次/轮），外加「缓存/不缓存」同序列差分 fuzz 对拍。新用例都做过反向
   验证：把守卫去掉、或把 recount 判据改回「谁 token 多」，它们会失败。
 
-### English
+#### English
 
 - Performance: a scan that parsed nothing and touched no `alias` / `missing` flag no longer runs
   `#rebuild()`. The aggregates are a pure function of `records` + `pending`, and `pending` is only
@@ -145,7 +163,7 @@
   `test/history.test.js` for the inherited-prefix cut. Both were verified to fail when the guard
   they cover is removed.
 
-## 未发布（2026-12-02）
+### 2026-12-02 · 复合锁身份与 inode 体检（已随 0.3.9 发布）
 
 - 修复（P1）：账本锁的身份换成 `dev:ino + birthtime`（`lockIdOf`）。inode 号会被内核
   复用：一把锁被当陈旧回收、另一个实例立刻在同一路径建锁，新锁可能拿到同一个 ino；
@@ -154,10 +172,10 @@
 - 保障：新增 `scripts/check-ino.mjs` 并挂进 `pretest`。以后任何一处 `.ino` 比对，如果
   没同时比 birthtime/ctime、也没写 `ino-ok:` 理由，`npm test` 直接失败。
 
-## 未发布（2026-11-30 增量聚合 · 12-01 复审见下）
+### 2026-11-30 · 增量聚合与 12-01 复审（已随 0.3.9 发布）
 
 
-### 2026-12-01 复审
+#### 2026-12-01 复审
 
 - 修复（P2）：`recount()` 把「按大小被跳过」的日志（0 字节 / 超上限）当成不存在，
   而扫描侧是「跳过但保留账」—— 核对行会把整段历史报成「差 N tokens」。现在这两类
@@ -172,7 +190,7 @@
 - 修复（CI）：同 dsh-go-files —— 工作流补 `npm install`，否则 pretest 直接失败。
 
 
-### 中文
+#### 中文
 
 - 性能：`noteLive` 不再每次全量重建聚合。改成贡献式增量——每个 record / 每个会话的 pending 结算各算一份「贡献」，`#applyContribution` 负责加减；`noteLive` 只换掉本会话的 pending + unbook 贡献，全量重建只在扫描后做。
   - 实测：400 会话 15.2ms → 0.19ms；真实库 750 会话 0.083ms（原约 28ms）。
@@ -181,22 +199,22 @@
 - 清理：删掉 `#unbookContribution` 里对不存在字段 `slot.called` 的死判断。
 - 测试：新增 `test/agg-consistency.test.js`，fuzz 逐轮比对「增量状态」与「全量 rebuild」的每个聚合字段，另有定向回归覆盖上面的 turn 场景。
 
-### English
+#### English
 
 - Perf: `noteLive` no longer rebuilds every record per model call. Aggregates are now assembled from per-record / per-session contributions, so a live settlement only swaps the contribution of its own session; the full rebuild runs after a scan.
 - Fix: totals buckets (`sessions`, `days`, per-turn) are kept at 0 instead of being deleted — a full rebuild keeps them while the record exists, and deleting them turned `session(id)` into undefined (panel drew "—" for a zero-token chat).
 - Fix: nested counter maps must not be deleted inside their own loop, otherwise a multi-turn contribution drops the remaining turns (per-turn hit-rate denominator read 8 instead of 22).
 - Test: `test/agg-consistency.test.js` fuzzes live settlements and compares every aggregate field against a full rebuild.
 
-## 未发布（2026-11-30 复审）
+### 2026-11-30 · 复审（已随 0.3.9 发布）
 
-### 中文
+#### 中文
 
 - 修复（P1）：seeded 日志重置时漏清 `lastSlot` / `cachePrompt` / `cachePromptTurns`。文件头丢了但 `session/end-seed{inherited:true}` 还在时，父对话的「已计槽位」会留着，随后来一笔同槽实时结算，`#rebuild` 的 unbook 去扣一笔从没进过聚合的 token，当天桶变负数（面板显示「—」），命中率也从 50% 显示成 1.0%。
 - 修复（P2）：五个 token 字段一个都没带的事件（只回 `totalTokens`、或字段名对不上）以前按「合法的零结算」处理，会顶掉同槽位已计的账（实测 1050 token 静默蒸发且 `partial` 仍为 false）。现在这种事件当「没有结算」；字段齐全但都是 0 仍按零结算。
 - 清理：删掉无人调用的 `turnCacheKnown()`。
 
-### English
+#### English
 
 - Fix (P1): resetting a seeded record also clears `lastSlot` / `cachePrompt` / `cachePromptTurns`. The stale slot made `#rebuild` unbook tokens it never added (negative day bucket, panel shows "—") and the hit rate read 1.0% instead of 50%.
 - Fix (P2): an event with none of the five counters (only `totalTokens`, or renamed fields) is no longer treated as a legitimate zero settlement that replaces the slot's counted call.

@@ -57,9 +57,9 @@ dsh plugin --profile web add dsh-go-token-usage
 
 ## 兼容
 
-- 插件宿主半侧：DSH `0.2.1-rc.2` ~ `0.2.x`（`assistant/attempt`、`message.source`、`session/end-seed` 等字段自 0.2.1-rc.2 起就有）；当前在 DSH 0.2.2-rc.1 实测；
-- 原生界面额外需要 dsh-go 桥接（按 `@deepseek-ai/dsh-web-app@0.2.2-rc.1` 适配并验证）：手机本机引擎自带，远程主机用安装器装；
-- Node 22.19+（用到 `zlib` 的 zstd 解码；DSH 0.2.2 本身要求 Node 24.9+）；
+- 插件宿主半侧：DSH `^0.3.0-rc.2`（`assistant/attempt`、`message.source`、`session/end-seed` 等日志字段自 `0.2.1-rc.2` 起兼容）；当前在 DSH `0.3.0-rc.2` 实测；
+- 原生界面额外需要 dsh-go 桥接（当前在 `dsh-go-bridge` 0.4.0 实测）：手机本机引擎自带，远程主机用安装器装；
+- Node 22.19+（用到 `zlib` 的 zstd 解码；Antigravity CLI 数据源另需内置 `node:sqlite`；DSH 0.3 本身要求 Node 24.9+）；
 - 经 DSH Remote 连接时不显示原生界面（App 限制）。
 
 ## 特殊环境（安卓 root / proot / 无线调试）
@@ -93,12 +93,12 @@ dsh plugin --profile web add dsh-go-token-usage
 - 「本对话」只算当前会话自身，子智能体计入窗口与累计；
 - fork/seed 会话的继承前缀按 `session/end-seed` 跳过，不重复计；如果父会话日志已不在本机，这部分用量不会凭空补回来；
 - 会话按 id 去重：移动/复制 `$DSH_HOME`、或同一会话出现在两个项目目录，都只会算一次；
-- 扫描不信任 `readdir` 的 `d_type`（安卓 proot/FUSE 下会把普通文件报成符号链接），一律用 `stat` 判定类型并跟随链接——proot 环境也能正常统计；
+- 扫描不信任 `readdir` 的 `d_type`（安卓 proot/FUSE 下会把普通文件报成符号链接），一律用 `stat` 判定类型并跟随位于合法根目录内的符号链接（包括根目录自身为符号链接），拒绝内部逃逸链接——proot 环境也能正常统计；
 - 日志按 zstd 帧流式解析：解压后内存有界（压缩文件本身按文件大小读入），单个大帧会流式解码；
 - 中转不返回 cache 字段时命中率显示「—」，推理未上报时显示「—」；
 - 首次运行扫一遍历史会话（约 5~10 秒，取决于日志大小），之后增量更新；缓存 `$DSH_HOME/cache/dsh-go-token-usage/index.json` 只存数字、模型名、本机会话文件路径和还没落盘的实时调用；
 - 每个会话优先读最新代际；若最新一代为空、比已统计的旧代际短或读不了，就保留更完整的那份，历史不归零（面板会提示「N 个日志读不了」）；同名 `.jsonl` 与 `.jsonl.zstd` 并存时选较新的文件；旧代际不重复计，`compression: none` 也认；
-- 缓存里保存过的历史在日志消失后继续计入，并标记来源已丢失（面板与「核对」都会写出来）；缓存格式 v8，旧版本读到会忽略并重扫，不会双计；主机的时区变了会重读现有日志重新分天；
+- 缓存里保存过的历史在日志消失后继续计入，并标记来源已丢失（面板与「核对」都会写出来）；DSH 缓存格式 v11（`index.json`，兼容读取 v6–v10，更高版本只读不覆盖；外部源缓存独立存于 `external-index.json` v1）；主机的时区变了会重读现有日志重新分天；
 - 面板「核对」会把原始日志整卷重算、按会话对账：一致显示 `核对：一致 · …`；已丢失日志的部分单独标成 `N 个日志已丢失`，不再误报「差」；完全找不到会话日志目录时显示「核对：跳过」；只有真正算不上的差额才显示 `核对：差 … tokens`。
 
 </details>
