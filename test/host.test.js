@@ -988,3 +988,52 @@ test('a repeated choice does not invalidate a completed verification or pending 
     assert.match(latest.imageSrc, /^asset:usage-/)
   }
 })
+
+test('a closed subscriber is detached on the first failed update while its peers continue', async t => {
+  const { panel, scope, captures, handlers } = await multiClientPanel(t)
+  const intervals = new Set()
+  const start = globalThis.setInterval, stop = globalThis.clearInterval
+  t.mock.method(globalThis, 'setInterval', (...args) => {
+    const timer = start(...args)
+    intervals.add(timer)
+    return timer
+  })
+  t.mock.method(globalThis, 'clearInterval', timer => {
+    intervals.delete(timer)
+    stop(timer)
+  })
+  const failed = [0, 0, 0]
+  let closed = false
+  const opts = { locale: 'en-US' }
+  const offs = [panel.data, captures.strip, captures.turnNote].map((feed, index) => feed(scope, () => {
+    if (closed) {
+      failed[index]++
+      throw new Error('connection closed')
+    }
+  }, opts))
+  let calls = 0
+  const healthy = panel.data(scope, () => { calls++ }, opts)
+  closed = true
+  for (let seq = 3; seq <= 6; seq++) handlers['session/event']({ id: scope.sessionId }, JSON.parse(call(seq, seq, 3000, 1000, 500)))
+  assert.deepEqual(failed, [1, 1, 1])
+  assert.equal(calls, 5)
+  assert.equal(intervals.size, 1)
+  healthy()
+  assert.equal(intervals.size, 0)
+  for (const off of offs) off()
+})
+
+test('closing a burst of active panels restores the filter cache limit', async t => {
+  const { panel } = await multiClientPanel(t)
+  const opts = { locale: 'en-US' }
+  const states = [], offs = []
+  for (let i = 0; i < 72; i++) {
+    const scope = { sessionId: 'busy-' + i }
+    offs.push(panel.data(scope, data => { states[i] = data.selectedSource }, opts))
+    panel.actions.filter(scope, { ...opts, value: 'claude' })
+  }
+  assert.ok(states.every(value => value === 'claude'))
+  for (const off of offs) off()
+  assert.equal(pull(panel.data, { sessionId: 'busy-0' }, opts.locale).selectedSource, 'all')
+  assert.equal(pull(panel.data, { sessionId: 'busy-71' }, opts.locale).selectedSource, 'claude')
+})
