@@ -9,7 +9,7 @@
 - 修正 Codex 重放与父会话重复计入，能从后续累计值和单次明细补回唯一缺失的缓存读取。Claude Code 跨文件合并同一响应的分段计数，支持部分分段缺少消息 ID 的情况。连续中断的写入不再冲掉较完整的统计。
 - 反重力读取活跃数据库时会检查写入中的变更，临时占用解除后能自动恢复。反重力和 Claude 在文件迁移、日志轮换及多个窗口同时保存时按响应核对计数。索引空间紧张时优先保留汇总。
 - 多个窗口共享客户端设置，重复点击同一开关不再反向操作。切换时会取消过期核对和出图。统计、复制和图片按同一天取数，同一轮推送复用公共计算。英文状态条优先保留本对话与今日用量。
-- 修正并发保存、缓存权限恢复及图片字体回退。安装器逐文件校验桥接，升级原版旧桥接时保留备份，并保留插件的停用状态。
+- 修正并发保存、缓存权限恢复及图片字体回退。多个面板和引擎共用插件目录时会保留仍在展示的卡片。安装器逐文件校验桥接，升级原版旧桥接时保留备份，并保留插件的停用状态。
 
 ### English
 
@@ -18,7 +18,7 @@
 - Fixed Codex replays and double-counted parent sessions. Matching cumulative and per-call counters can now recover a single missing read. Claude Code combines partial readings across files even when some blocks omit the message ID. Repeated interrupted writes preserve the more complete reading.
 - Antigravity checks for concurrent changes during database reads and retries temporary locks. Antigravity and Claude reconcile responses across moves, rotations and concurrent saves. The index prioritizes totals when space is tight.
 - Repeated taps on the same client action preserve its intended state. Changed preferences invalidate outdated checks and exports. Panels, copies and cards use a consistent calendar day. Open panels share calculations within an update. English strips keep chat and daily totals visible.
-- Improved concurrent saves, recovery after cache permissions change and font fallback. The installer verifies bridge files individually, backs up unmodified legacy bridges before upgrading and preserves disabled plugins.
+- Improved concurrent saves, recovery after cache permissions change and font fallback. Open cards survive cleanup across panels and hosts sharing the same plugin. The installer verifies bridge files individually, backs up unmodified legacy bridges before upgrading and preserves disabled plugins.
 
 ## 0.4.3
 

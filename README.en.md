@@ -54,7 +54,7 @@ The plugin runs offline. It reads external logs only for enabled clients and sto
 
 Large histories may take time to scan after installation or a parser upgrade. Open panels check for changes every 20 seconds and retry temporary database or file locks. **Refresh** immediately retries failed reads, including indexes whose access permissions have been restored. The UI distinguishes absent data, recorded zero usage, cached history, partial results and read failures.
 
-Image generation requires Python 3 and Pillow on the host. Set `DSH_TOKEN_USAGE_PYTHON` to a trusted interpreter's absolute path if needed. English labels are used when a Chinese font is unavailable. The plugin rotates the last three cards under `assets/` and protects cards displayed in other chats. Only the placeholder ships with the package.
+Image generation requires Python 3 and Pillow on the host. Set `DSH_TOKEN_USAGE_PYTHON` to a trusted interpreter's absolute path if needed. English labels are used when a Chinese font is unavailable. The plugin keeps the latest three cards and those cached by panels under `assets/`. If several hosts share a plugin directory, cleanup skips other hosts’ cards until those hosts exit. Only the placeholder ships with the package.
 
 <details>
 <summary>Accounting and compatibility</summary>

@@ -1,7 +1,8 @@
 // Use a throwaway copy so parallel card renders never touch the active plugin.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -171,6 +172,79 @@ test('parallel exports keep every visible card and the last tap wins in one chat
   assert.deepEqual(await old.result(), [])
   assert.deepEqual(await running, [])
   assert.deepEqual(images(root).sort(), [...cards, latest].sort())
+})
+
+test('visible cards survive other instances and the closed-chat limit', { skip: !canRender() }, async t => {
+  const root = tempPackage()
+  const home = mkdtempSync(join(tmpdir(), 'assets-open-'))
+  mkdirSync(join(home, 'sessions'))
+  const release = []
+  t.after(() => {
+    for (const off of release.reverse()) off()
+    for (const dir of [root, home]) rmSync(dir, { recursive: true, force: true })
+  })
+  const { apply } = await import(pathToFileURL(join(root, 'lib', 'index.js')).href)
+  const host = () => {
+    let panel, dispose
+    apply({
+      on() {},
+      effect(fn) { dispose = fn() },
+      inject(_, fn) { fn(this) },
+      dshGo: { panel(id, item) { if (id === 'usage') panel = item }, strip() {}, turnNote() {} },
+    }, { home, externalSources: false })
+    release.push(dispose)
+    return { panel, dispose }
+  }
+  const first = host()
+  const second = host()
+  const open = async (panel, sessionId) => {
+    const scope = { sessionId }
+    const off = panel.data(scope, () => {}, { locale: 'zh-CN' })
+    release.push(off)
+    const effects = await panel.actions.export(scope, { locale: 'zh-CN' }).result()
+    const src = effects.find(e => e.type === 'patch').data.imageSrc
+    const read = () => {
+      let current
+      panel.data(scope, data => { current = data.imageSrc }, { locale: 'zh-CN' })()
+      return current
+    }
+    return { src, off, read }
+  }
+  const peer = await open(first.panel, 'peer')
+  const cards = []
+  for (let i = 0; i < 9; i++) cards.push(await open(second.panel, String(i)))
+  for (const card of [peer, ...cards]) assert.equal(card.read(), card.src)
+  cards[0].off()
+  assert.notEqual(cards[0].read(), cards[0].src)
+  peer.off()
+  first.dispose()
+  await open(second.panel, 'new')
+  const files = images(root)
+  assert.ok(!files.includes(peer.src.slice(6)))
+  assert.ok(!files.includes(cards[0].src.slice(6)))
+  for (const card of cards.slice(1)) assert.equal(card.read(), card.src)
+})
+
+test('a shared package reclaims other hosts’ cards only after exit', { skip: !canRender() }, async t => {
+  const root = tempPackage()
+  const home = mkdtempSync(join(tmpdir(), 'assets-owner-'))
+  const ledger = new UsageLedger({ home, externalSources: false })
+  const peer = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { cwd: home })
+  t.after(() => {
+    if (peer.exitCode === null) peer.kill()
+    ledger.dispose()
+    for (const dir of [root, home]) rmSync(dir, { recursive: true, force: true })
+  })
+  await once(peer, 'spawn')
+  const { renderUsageImage } = await import(pathToFileURL(join(root, 'lib', 'render.js')).href)
+  const name = 'usage-20261112-120000-p' + peer.pid + 'xabcdef0123456789.png'
+  writeFileSync(join(root, 'assets', name), 'peer')
+  for (let i = 0; i < 3; i++) await renderUsageImage({ ledger })
+  assert.ok(images(root).includes(name))
+  peer.stdin.end()
+  await once(peer, 'exit')
+  await renderUsageImage({ ledger })
+  assert.ok(!images(root).includes(name))
 })
 
 test('the renderer publishes no asset for invalid output or a failed process', { skip: !canRender() }, async t => {
