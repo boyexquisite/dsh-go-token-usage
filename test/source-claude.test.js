@@ -63,7 +63,7 @@ test('Claude detection respects old consent, per-client opt-in, switches and res
   const view = usageView({}, {}, {clients: cfg.sources, externalEnabled: true})
   assert.match(view.children.at(-1).label, /已检测到 Claude/)
   const menu = view.children.at(-1).children.find(c => c.type === 'list')
-  assert.deepEqual(menu.items.map(i => i.action), ['toggle-claude'])
+  assert.deepEqual(menu.items.map(i => i.action), ['enable-claude'])
   ledger.setExternalSources({claude:true})
   await ledger.refresh()
   assert.deepEqual(ledger.availableSources(), ['all', 'dsh', 'claude'])

@@ -579,3 +579,39 @@ test('a DSH provider named claude cannot merge into the Claude Code model row', 
     }
   }
 })
+
+test('custom HOME and USERPROFILE locate all clients without reading or enabling them', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'platform-home-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dirs = {
+    codex: join(root, '.codex/sessions'),
+    antigravity: join(root, '.gemini/antigravity-cli/conversations'),
+    claude: join(root, '.claude/projects'),
+  }
+  for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dirs.claude, 'chat.jsonl'), JSON.stringify({
+    type: 'assistant', timestamp: NOW, message: { id: 'msg', usage: { input_tokens: 917 } },
+  }))
+  for (const env of [{ HOME: root }, { USERPROFILE: root }, { HOME: root, DSH_HOME: join(root, 'engine') }]) {
+    const ledger = new UsageLedger({ env })
+    t.after(() => ledger.dispose())
+    assert.equal(ledger.home, env.DSH_HOME ?? join(root, '.dsh'))
+    const cfg = ledger.externalConfig()
+    for (const [id, dir] of Object.entries(dirs)) {
+      assert.equal(cfg.sources[id].dir, dir)
+      assert.equal(cfg.sources[id].detected, true)
+      assert.equal(cfg.sources[id].enabled, false)
+    }
+    await ledger.refresh()
+    assert.equal(ledger.external.get('claude').records.size, 0)
+    assert.equal(ledger.allTime().calls, 0)
+  }
+  const isolated = new UsageLedger({ home: join(root, 'other'), env: { HOME: root, DSH_HOME: join(root, 'engine'),
+    CODEX_HOME: join(root, 'alt'), DSH_TOKEN_USAGE_CLAUDE_DIR: join(root, 'no-client') } })
+  t.after(() => isolated.dispose())
+  const cfg = isolated.externalConfig()
+  assert.equal(isolated.home, join(root, 'other'))
+  assert.equal(cfg.sources.codex.dir, join(root, 'alt/sessions'))
+  assert.equal(cfg.sources.claude.detected, false)
+  assert.equal(cfg.sources.antigravity.detected, true)
+})

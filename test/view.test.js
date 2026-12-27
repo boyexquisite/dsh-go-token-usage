@@ -648,7 +648,7 @@ test('client management keeps a short heading and hides absent clients without h
   clients.claude = { detected: false, enabled: true }
   const view = usageView({}, { locale: 'en-US' }, { clients, externalEnabled: true, sources: ['dsh'] })
   assert.equal(collect(view, 'select').length, 0)
-  assert.deepEqual(collect(view, 'list')[0].items.map(i => i.action), ['toggle-codex', 'toggle-antigravity'])
+  assert.deepEqual(collect(view, 'list')[0].items.map(i => i.action), ['enable-codex', 'enable-antigravity'])
   assert.ok(collect(view, 'actions').some(group => group.items.some(i => i.action === 'disable-external')))
 })
 

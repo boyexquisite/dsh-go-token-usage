@@ -949,3 +949,42 @@ for (const enabled of [false, true]) {
     assert.equal(view.children.some(n => n.type === 'select'), enabled)
   })
 }
+
+test('repeating the same client action from two open panels keeps its displayed intent', async t => {
+  const { panel, peer, scope } = await peerPanel(t)
+  for (const enabled of [false, true]) {
+    const view = await panel.view(scope, { locale: 'en-US' })
+    const row = view.children.at(-1).children.find(child => child.type === 'list').items.find(item => item.title.endsWith('Claude'))
+    assert.equal(row.title, enabled ? 'Enable Claude' : 'Disable Claude')
+    for (const locale of ['en-US', 'zh-CN']) {
+      const effects = panel.actions[row.action](scope, { locale })
+      assert.ok(effects.some(e => e.type === 'refresh'))
+      peer.syncExternalSettings()
+      assert.equal(peer.externalConfig().sources.claude.enabled, enabled, row.title + ' in ' + locale)
+    }
+  }
+})
+
+test('a repeated choice does not invalidate a completed verification or pending render', async t => {
+  const { panel, peer, scope, act } = await peerPanel(t)
+  act('enable-claude')
+  peer.syncExternalSettings()
+  let latest
+  t.after(panel.data(scope, data => { latest = data }, { locale: 'en-US' }))
+  await act('verify').result()
+  const verified = latest.lastVerify
+  assert.match(verified, /^Verified/)
+  const pending = canRender() ? act('export') : null
+  act('enable-claude')
+  assert.equal(latest.lastVerify, verified)
+  assert.equal(peer.syncExternalSettings(), false)
+  assert.ok(peer.setExternalSources({ claude: true }))
+  const copy = act('copy')
+  assert.ok(copy.some(effect => effect.type === 'copy'))
+  assert.equal(latest.lastVerify, verified)
+  if (pending) {
+    const effects = await pending.result()
+    assert.ok(effects.some(effect => effect.type === 'toast' && /image ready/i.test(effect.text)))
+    assert.match(latest.imageSrc, /^asset:usage-/)
+  }
+})

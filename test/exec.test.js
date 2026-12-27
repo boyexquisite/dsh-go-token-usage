@@ -187,3 +187,10 @@ test('isPseudoFsPath only matches /proc, /sys and /dev', () => {
   assert.equal(isPseudoFsPath('/home/dev'), false)
   assert.equal(isPseudoFsPath(''), false)
 })
+
+test('invalid supplied homes do not resolve to a root alias or another user profile', () => {
+  for (const unsafe of ['//', '/tmp/..', '/dev/shm/home', '/home/\0invalid']) {
+    const env = { DSH_HOME: unsafe, HOME: unsafe, USERPROFILE: '/home/isolated' }
+    assert.equal(resolveHome(undefined, env), '/home/isolated/.dsh')
+  }
+})
