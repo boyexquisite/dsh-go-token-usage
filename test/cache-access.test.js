@@ -317,3 +317,71 @@ for (const file of ['index.json', 'external-index.json', 'directory']) {
     assert.equal(next.allTime().input, 115)
   })
 }
+
+for (const name of ['index.json', 'external-index.json']) {
+  for (const link of [true, false]) {
+    test(name + ' stays readable through a failed final rename and can retry, hard links=' + link, async t => {
+      const { create, cache, updateLog } = fixture(t)
+      const target = join(cache, name)
+      const old = create()
+      await old.refresh()
+      old.dispose()
+      const initial = fs.readFileSync(target)
+      updateLog()
+      const { linkSync, renameSync } = fs
+      let attempted = false, interrupted = false
+      t.mock.method(fs, 'linkSync', (src, dest) => {
+        if (src === target) {
+          attempted = true
+          if (!link) throw Object.assign(new Error('no hard links'), { code: 'EPERM' })
+        }
+        return linkSync(src, dest)
+      })
+      t.mock.method(fs, 'renameSync', (src, dest) => {
+        if (dest === target && !interrupted) {
+          interrupted = true
+          throw Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+        }
+        return renameSync(src, dest)
+      })
+      const failed = create()
+      await failed.refresh()
+      failed.dispose()
+      assert.ok(attempted && interrupted)
+      assert.deepEqual(fs.readFileSync(target), initial)
+      assert.equal(failed.sourceState().cacheIssue, 'io')
+      const retry = create()
+      await retry.refresh({ retryFailed: true })
+      retry.dispose()
+      assert.equal(retry.sourceState().cacheIssue, '')
+      assert.equal(retry.sourceState().cacheLocked, false)
+      assert.deepEqual(fs.readFileSync(target + '.bak'), initial)
+      assert.equal(create().allTime().calls, 2)
+      assert.equal(fs.readdirSync(cache).some(n => n.endsWith('.tmp') || n.endsWith('.lock')), false)
+    })
+  }
+}
+
+test('a primary replaced during backup rotation survives a stale writer', async t => {
+  const { create, index, cache } = fixture(t)
+  const old = create()
+  await old.refresh()
+  old.dispose()
+  const before = fs.readFileSync(index)
+  const { renameSync } = fs
+  const future = '{"v":99,"future":true}'
+  t.mock.method(fs, 'renameSync', (src, dest) => {
+    renameSync(src, dest)
+    if (dest === index + '.bak') {
+      fs.writeFileSync(index + '.next', future)
+      renameSync(index + '.next', index)
+    }
+  })
+  const writer = create()
+  await writer.refresh()
+  writer.dispose()
+  assert.ok(writer.sourceState().cacheLocked)
+  assert.deepEqual(fs.readFileSync(index + '.bak'), before)
+  assert.equal(fs.readFileSync(index, 'utf8'), future)
+  assert.equal(fs.readdirSync(cache).some(n => n.endsWith('.tmp') || n.endsWith('.lock')), false)
+})
