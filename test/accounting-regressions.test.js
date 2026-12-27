@@ -864,3 +864,49 @@ for (const surface of ['panel', 'copy', 'card']) {
     assert.equal(count, 2)
   })
 }
+
+for (const source of ['codex', 'antigravity', 'claude']) {
+  test(source + ' collapses aliases already billed by an older index and rechecks a replaced link', async t => {
+    const f = fixture(t, source)
+    const db = source === 'antigravity'
+    const raw = join(f.dir, 'raw.data')
+    const [a, b, c] = ['a', 'b', 'c'].map(name => join(f.dir, name + (db ? '.db' : '.jsonl')))
+    const createLog = (file, input) => {
+      if (db) makeAntigravityDb(DatabaseSync, file, {
+        cascadeId: '', responses: [{ rid: '', input, output: 0 }],
+      })
+      else write(file, [source === 'claude' ? claude(undefined, input, 0) : {
+        type: 'event_msg', timestamp: now,
+        payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, output_tokens: 0 } } },
+      }])
+    }
+    createLog(raw, 100)
+    fs.symlinkSync(raw, a)
+    fs.symlinkSync(raw, b)
+    const initial = f.create()
+    await initial.refresh()
+    assert.deepEqual(counts(initial, source), [100, 1])
+    assert.equal(initial.sourceState(source).logFiles, 1)
+    const index = initial.externalCacheFile
+    initial.dispose()
+    fs.linkSync(raw, c)
+    const old = JSON.parse(fs.readFileSync(index, 'utf8'))
+    const first = old[source].files[a]
+    for (const [file, id] of [[b, 'old-link'], [c, 'old-hardlink']]) {
+      old[source].files[file] = { ...first, id, checksum: undefined, fileKey: undefined, parserVersion: 0 }
+    }
+    fs.writeFileSync(index, JSON.stringify(old))
+    const updated = f.create()
+    await updated.refresh()
+    assert.deepEqual(counts(updated, source), [100, 1])
+    assert.equal(updated.sourceState(source).lostFiles, 0)
+    assert.equal(updated.compareRecount(await updated.recount(source)).lostTokens, 0)
+    updated.dispose()
+    const warm = f.create()
+    assert.deepEqual(counts(warm, source), [100, 1])
+    fs.unlinkSync(b)
+    createLog(b, 50)
+    await warm.refresh()
+    assert.deepEqual(counts(warm, source), [150, 2])
+  })
+}
