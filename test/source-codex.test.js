@@ -672,3 +672,89 @@ test('a parent status repeated after a fork does not turn the next child counter
     }
   }
 })
+
+const reading = (n, read) => ({
+  input_tokens: 100 * n, output_tokens: 10 * n, total_tokens: 110 * n, cached_input_tokens: read,
+})
+
+test('a later cumulative Codex read and its matching last sample resolve a single earlier gap on its own day', async t => {
+  for (const missing of [tcLine(reading(2), undefined, DAY1, 2), tcLine(null, reading(1), DAY1, 2)]) {
+    const { record, events } = await parseRows(t, [
+      tcLine(reading(1, 80), reading(1, 80), DAY1, 1), missing,
+      tcLine(reading(3, 170), reading(1, 60), DAY2, 3),
+    ])
+    assert.equal(record.partial, false)
+    assert.deepEqual(events.map(e => [e.input, e.cacheRead, e.cacheCounters]), [[20, 80, true], [70, 30, true], [40, 60, true]])
+    assert.equal(record.days[dayKey(DAY1)].cached, 110)
+    assert.equal(record.days[dayKey(DAY2)].cached, 60)
+    assert.equal(record.cachePrompt[dayKey(DAY1)], 200)
+    assert.equal(record.cachePrompt[dayKey(DAY2)], 100)
+    assert.equal(totalTokens(record.totals), 330)
+  }
+})
+
+test('Codex can confirm a missing first read including zero after a matching status or later billed call', async t => {
+  for (const value of [0, 35, 100]) {
+    const start = tcLine(reading(1), undefined, DAY1, 1)
+    const echo = tcLine(reading(1, value), reading(1, value), DAY1, 2)
+    const next = tcLine(reading(2, value + 25), reading(1, 25), DAY2, 3)
+    for (const steps of [[start, echo], [start, next], [start, echo, next]]) {
+      const { events, record } = await parseRows(t, steps)
+      assert.equal(record.partial, false)
+      assert.equal(events[0].cacheCounters, true)
+      assert.equal(events[0].cacheRead, value)
+      assert.equal(events[0].input, 100 - value)
+      assert.equal(record.cachePrompt[dayKey(DAY1)], 100)
+    }
+  }
+})
+
+test('Codex never assigns an ambiguous, reset, contradictory or inherited cumulative read to a prior call', async t => {
+  const bare = tcLine(reading(1), undefined, DAY1, 1)
+  const paid = tcLine(reading(3, 180), reading(1, 60), DAY2, 3)
+  for (const [steps, partial] of [
+    [[bare, tcLine(reading(2), undefined, DAY2, 2), paid], false],
+    [[bare, tcLine(reading(2, 120), undefined, DAY2, 2)], false],
+    [[tcLine(reading(2), undefined, DAY1, 1), tcLine(reading(1, 20), reading(1, 20), DAY2, 2)], false],
+    [[bare, tcLine(reading(2, 180), reading(1, 60), DAY2, 2)], true],
+    [[bare, tcLine(reading(2, 30), reading(1, 60), DAY2, 2)], true],
+    [[metaLine('child', { forked_from_id: 'parent' }), tcLine(reading(2), reading(1), DAY1, 1), paid], false],
+  ]) {
+    const { events, record } = await parseRows(t, steps)
+    assert.equal(events[0].cacheCounters, false)
+    assert.equal(events[0].cacheRead, 0)
+    assert.equal(record.partial, partial)
+  }
+})
+
+test('a reset with its own missing cumulative read cannot backfill an earlier session', async t => {
+  const { record, events } = await parseRows(t, [
+    tcLine(reading(4), undefined, DAY1, 1),
+    tcLine(reading(2), reading(1, 30), DAY2, 2),
+    tcLine(reading(3, 180), reading(1, 60), DAY2, 3),
+  ])
+  assert.equal(events[0].cacheCounters, false)
+  assert.equal(record.days[dayKey(DAY1)].cached, 0)
+  assert.equal(record.days[dayKey(DAY2)].cached, 90)
+})
+
+test('unchanged cumulative usage resolves an ambiguous cache-write echo without an extra call', async t => {
+  const base = { input_tokens: 11, output_tokens: 10 }
+  const write = { input_tokens: 0, output_tokens: 0, cache_write_input_tokens: 10, total_tokens: 10 }
+  const known = { ...base, cache_write_input_tokens: 12, total_tokens: 33 }
+  const steps = [
+    tcLine({ ...base, cache_write_input_tokens: 2, total_tokens: 23 }, undefined, DAY1, 1),
+    tcLine(known, write, DAY1, 2), tcLine(base, write, DAY1, 3),
+  ]
+  assert.equal((await parseRows(t, steps)).record.partial, true)
+  for (const last of [undefined, write]) {
+    for (const total of [known, { ...base, total_tokens: 33 }, { ...base, cache_write_input_tokens: 12 }]) {
+      const { record } = await parseRows(t, [...steps, tcLine(total, last, DAY2, 4)])
+      assert.equal(record.partial, false)
+      assert.equal(record.totals.calls, 2)
+      assert.equal(record.totals.cacheWrite, 12)
+      assert.equal(totalTokens(record.totals), 33)
+      assert.equal(record.days[dayKey(DAY2)], undefined)
+    }
+  }
+})
