@@ -569,7 +569,7 @@ test('peak case-insensitivity, WAL guards, live-only void, partial dir, partial 
   assert.match(stripSuffix(NOW, 'EN-US'), /off-peak|peak/)
   assert.ok(peakPanelData(NOW, 'EN-US').rate.includes('price'))
   assert.ok(!peakPanelData(1e21, 'zh-CN').day.includes('undefined'))
-  assert.equal(peakPanelView({ locale: 'EN-US' }).children[0].children[0].label, 'Pricing now')
+  assert.equal(peakPanelView({ locale: 'EN-US' }).children[0].children[0].label, 'DeepSeek API pricing')
 
   // isDayKey rejects impossible calendar days
   assert.equal(isDayKey('2026-02-31'), false)
