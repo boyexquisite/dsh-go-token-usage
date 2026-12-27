@@ -959,3 +959,31 @@ for (const source of ['dsh', 'claude']) {
     }
   })
 }
+
+test('idle restarts keep the last distinct DSH backup without rewriting either file', async t => {
+  const f = fixture(t)
+  async function restart(input) {
+    if (input) f.log([message(1, input, 1, 40)])
+    const ledger = f.create()
+    await ledger.refresh()
+    ledger.dispose()
+    return fs.readFileSync(f.cache)
+  }
+  const old = await restart(100)
+  const current = await restart(200)
+  assert.notDeepEqual(current, old)
+  const { renameSync } = fs
+  let writes = 0
+  t.mock.method(fs, 'renameSync', (src, dest) => {
+    if (dest === f.cache || dest === f.cache + '.bak') writes++
+    return renameSync(src, dest)
+  })
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(await restart(), current)
+    assert.deepEqual(fs.readFileSync(f.cache + '.bak'), old)
+  }
+  assert.equal(writes, 0)
+  fs.writeFileSync(f.cache + '.bak', '{')
+  assert.deepEqual(await restart(), current)
+  assert.deepEqual(fs.readFileSync(f.cache + '.bak'), current)
+})
