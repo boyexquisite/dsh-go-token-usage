@@ -655,7 +655,7 @@ test('corrupt Claude reading details cannot change or discard the cached bill', 
   unlinkSync(file)
   const cache = join(home, 'cache', 'dsh-go-token-usage', 'external-index.json')
   const data = JSON.parse(readFileSync(cache, 'utf8'))
-  data.claude.files[file].claudeReadings[0][2] = 123456789
+  data.claude.files[file].responseReadings[0][2] = 123456789
   writeFileSync(cache, JSON.stringify(data))
   writeFileSync(join(root, 'tail.jsonl'), block(3))
   const warm = new UsageLedger(options)
@@ -675,8 +675,8 @@ test('a tight cache budget drops optional rows before bills and never replaces a
   sizeProbe.dispose()
   const cache = join(home, 'cache', 'dsh-go-token-usage', 'external-index.json')
   const data = JSON.parse(readFileSync(cache, 'utf8'))
-  assert.equal(data.claude.files[file].claudeReadings.length, 100)
-  delete data.claude.files[file].claudeReadings
+  assert.equal(data.claude.files[file].responseReadings.length, 100)
+  delete data.claude.files[file].responseReadings
   delete data.claude.files[file].readingChecksum
   const maxCacheBytes = Buffer.byteLength(JSON.stringify(data)) + 50
   unlinkSync(cache)
@@ -685,7 +685,7 @@ test('a tight cache budget drops optional rows before bills and never replaces a
   limited.dispose()
   const saved = readFileSync(cache, 'utf8')
   assert.ok(Buffer.byteLength(saved) <= maxCacheBytes)
-  assert.equal(JSON.parse(saved).claude.files[file].claudeReadings, undefined)
+  assert.equal(JSON.parse(saved).claude.files[file].responseReadings, undefined)
   const warm = new UsageLedger({ ...options, maxCacheBytes })
   assert.equal(totalTokens(warm.allTime()), 11000)
   appendFileSync(file, '\n' + Array.from({ length: 25 }, (_, i) => row('new-' + i)).join('\n'))

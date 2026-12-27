@@ -421,7 +421,7 @@ test('an intact Codex log can correct a parent prefix from an older parser, even
   assert.equal(saved.excludedReads[day], 80)
 })
 
-test('Antigravity keeps the old bill until every response has a complete replacement', { skip: !sqlite }, async t => {
+test('Antigravity updates the matching response and keeps the rest until a complete replacement', { skip: !sqlite }, async t => {
   const { ledger, file, write } = fixture(t, 'antigravity')
   write('first', 1, 2)
   const current = ledger()
@@ -432,7 +432,8 @@ test('Antigravity keeps the old bill until every response has a complete replace
     responses: [{ rid: 'r-1', input: 100, output: 49 }],
   })
   await current.refresh()
-  assert.equal(totalTokens(current.allTime()), 300)
+  assert.equal(totalTokens(current.allTime()), 349)
+  assert.equal(current.sourceState('antigravity').lostFiles, 1)
   write('right', 2)
   await current.refresh()
   assert.equal(totalTokens(current.allTime()), 349)
@@ -516,3 +517,79 @@ for (const cached of [0, 10]) {
     assert.equal(warm.allCacheCoverage('claude').prompt, 100)
   })
 }
+
+for (const kind of ['live', 'rotated', 'two hosts']) {
+  for (const sameCascade of [true, false]) {
+    test(`Antigravity takes the final row per response across ${kind} copies, same cascade=${sameCascade}`,
+      { skip: !sqlite }, async t => {
+        const { ledger, file } = fixture(t, 'antigravity')
+        const make = (name, entries) => makeAntigravityDb(sqlite.DatabaseSync, file(name), {
+          cascadeId: sameCascade ? 'one-chat' : name,
+          responses: entries.map(([rid, output, cached]) => ({ rid, output, cached, input: 500 })),
+        })
+        make('first', [['one', 80, 1200], ['two', 3, 900]])
+        const other = ledger(), current = ledger()
+        await current.refresh()
+        if (kind !== 'live') unlinkSync(file('first'))
+        make('second', [['one', 3, 900], ['two', 180, 1600]])
+        if (kind === 'two hosts') {
+          await other.refresh()
+          other.dispose()
+        } else await current.refresh()
+        current.dispose()
+        const warm = ledger()
+        for (const rescan of [false, true]) {
+          if (rescan) await warm.refresh()
+          const totals = warm.allTime('antigravity')
+          assert.equal(totals.calls, 2)
+          assert.equal(totals.cached, 2800)
+          assert.equal(totals.output, 260)
+          assert.equal(totalTokens(totals), 4060)
+          assert.equal(warm.allCacheCoverage('antigravity').prompt, 3800)
+          const raw = await warm.recount('antigravity')
+          const cmp = warm.compareRecount(raw, 'antigravity')
+          assert.equal(cmp.unexplainedTokens + cmp.unexplainedCalls + cmp.detailMismatches, 0)
+          assert.equal(cmp.lostTokens, kind === 'live' ? 0 : 377)
+        }
+      })
+  }
+}
+
+test('partly anonymous copies of one cascade still use a single database', { skip: !sqlite }, async t => {
+  const { ledger, file } = fixture(t, 'antigravity')
+  for (const name of ['a', 'b']) makeAntigravityDb(sqlite.DatabaseSync, file(name), {
+    cascadeId: 'same-chat',
+    responses: [{ rid: 'known', input: 20, output: 3 }, { rid: '', input: 70, output: name === 'a' ? 2 : 7 }],
+  })
+  const current = ledger()
+  await current.refresh()
+  assert.equal(totalTokens(current.allTime()), 100)
+  const raw = await current.recount('antigravity')
+  assert.equal(raw.totals.calls, 2)
+  assert.equal(current.compareRecount(raw, 'antigravity').unexplainedTokens, 0)
+})
+
+test('restoring a partial Antigravity database cannot erase a newer charge from a removed copy', { skip: !sqlite }, async t => {
+  const { ledger, file, write } = fixture(t, 'antigravity')
+  write('old', 1, 2)
+  const first = ledger()
+  await first.refresh()
+  unlinkSync(file('old'))
+  makeAntigravityDb(sqlite.DatabaseSync, file('new'), {
+    cascadeId: 'new-chat',
+    responses: [{ rid: 'r-1', input: 100, output: 49 }],
+  })
+  await first.refresh()
+  assert.equal(totalTokens(first.allTime()), 349)
+  first.dispose()
+  unlinkSync(file('new'))
+  write('old', 1, 2)
+  const warm = ledger()
+  await warm.refresh()
+  assert.equal(totalTokens(warm.allTime()), 349)
+  assert.equal(warm.allTime().calls, 2)
+  const fresh = await warm.recount('antigravity')
+  const cmp = warm.compareRecount(fresh, 'antigravity')
+  assert.equal(cmp.lostTokens, 49)
+  assert.equal(cmp.unexplainedTokens, 0)
+})

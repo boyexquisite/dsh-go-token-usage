@@ -26,6 +26,7 @@
     "lib/sources/codex.js",
     "lib/sources/common.js",
     "lib/sources/dsh.js",
+    "lib/sources/readings.js",
     "lib/swap.js",
     "lib/tally.js",
     "lib/view.js",
