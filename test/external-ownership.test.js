@@ -420,3 +420,99 @@ test('an intact Codex log can correct a parent prefix from an older parser, even
   assert.equal(saved.rawTokens, 220)
   assert.equal(saved.excludedReads[day], 80)
 })
+
+test('Antigravity keeps the old bill until every response has a complete replacement', { skip: !sqlite }, async t => {
+  const { ledger, file, write } = fixture(t, 'antigravity')
+  write('first', 1, 2)
+  const current = ledger()
+  await current.refresh()
+  unlinkSync(file('first'))
+  makeAntigravityDb(sqlite.DatabaseSync, file('left'), {
+    cascadeId: 'left',
+    responses: [{ rid: 'r-1', input: 100, output: 49 }],
+  })
+  await current.refresh()
+  assert.equal(totalTokens(current.allTime()), 300)
+  write('right', 2)
+  await current.refresh()
+  assert.equal(totalTokens(current.allTime()), 349)
+  assert.equal(current.sourceState('antigravity').lostFiles, 0)
+  const raw = await current.recount('antigravity')
+  assert.equal(current.compareRecount(raw, 'antigravity').unexplainedTokens, 0)
+  unlinkSync(file('right'))
+  unlinkSync(file('left'))
+  await current.refresh()
+  current.dispose()
+  const warm = ledger()
+  assert.equal(totalTokens(warm.allTime()), 349)
+  assert.equal(warm.allTime().calls, 2)
+})
+
+for (const oldFirst of [true, false]) {
+  for (const kind of ['same', 'extended', 'split']) {
+    test(`Antigravity: first cache save across a ${kind} move, old first=${oldFirst}`, { skip: !sqlite }, async t => {
+      const { ledger, file, write } = fixture(t, 'antigravity')
+      write('first', 1, 2)
+      const old = ledger()
+      const next = ledger()
+      await old.refresh()
+      if (kind === 'split') await next.refresh()
+      unlinkSync(file('first'))
+      if (kind === 'same') write('new', 1, 2)
+      else {
+        const split = kind === 'split'
+        makeAntigravityDb(sqlite.DatabaseSync, file('new'), {
+          cascadeId: split ? 'split' : 'session-first',
+          responses: [{ rid: 'r-1', input: 100, output: 49 }, ...(split ? [] : [
+            { rid: 'r-2', input: 200, output: 0 }, { rid: 'r-3', input: 300, output: 0 },
+          ])],
+        })
+        if (split) write('right', 2)
+      }
+      await next.refresh()
+      const expected = kind === 'same' ? 300 : kind === 'split' ? 349 : 649
+      assert.equal(totalTokens(next.allTime()), expected)
+      if (kind !== 'same') {
+        unlinkSync(file('new'))
+        if (kind === 'split') unlinkSync(file('right'))
+        await next.refresh()
+      }
+      for (const host of oldFirst ? [old, next] : [next, old]) host.dispose()
+      const warm = ledger()
+      for (const rescan of [false, true]) {
+        if (rescan) await warm.refresh()
+        assert.equal(totalTokens(warm.allTime()), expected)
+        const counts = warm.compareRecount(await warm.recount('antigravity'), 'antigravity')
+        assert.equal(counts.unexplainedTokens + counts.unexplainedCalls + counts.detailMismatches, 0)
+      }
+    })
+  }
+}
+
+for (const cached of [0, 10]) {
+  test(`equal totals keep an explicit cache read of ${cached} when the other writer saw no counters`, async t => {
+    const { ledger, file } = fixture(t, 'claude')
+    const write = (name, usage) => writeFileSync(file(name), JSON.stringify({
+      type: 'assistant', timestamp: now, message: { id: 'same-call', usage: { ...usage, output_tokens: 5 } },
+    }) + '\n')
+    const first = ledger(), last = ledger()
+    write('a', { input_tokens: 100 })
+    await first.refresh()
+    unlinkSync(file('a'))
+    await first.refresh()
+    write('b', { input_tokens: 100 - cached, cache_read_input_tokens: cached })
+    await last.refresh()
+    unlinkSync(file('b'))
+    await last.refresh()
+    first.dispose()
+    last.dispose()
+    const warm = ledger()
+    await warm.refresh()
+    const totals = warm.allTime('claude')
+    assert.equal(totalTokens(totals), 105)
+    assert.equal(totals.calls, 1)
+    assert.equal(totals.cached, cached)
+    assert.equal(warm.allCacheCoverage('claude').withCounters, 1)
+    assert.equal(warm.allCacheCoverage('claude').prompt, 100)
+  })
+}
