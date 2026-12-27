@@ -933,3 +933,29 @@ test('long Codex logs keep counting after an oversized row without relaxing othe
   assert.equal(ledger.sourceState('codex').oversizedLogs, 1)
   assert.deepEqual(counts(ledger, 'codex'), [200, 2])
 })
+
+for (const source of ['dsh', 'claude']) {
+  test(source + ' retained history does not hide a new read failure in the panel, copy or card', async t => {
+    const f = fixture(t, source === 'dsh' ? null : source)
+    const first = f.file
+    if (source === 'dsh') f.log([message(1, 100)])
+    else write(first, [claude('old', 100, 0)])
+    const ledger = f.create()
+    await ledger.refresh()
+    fs.unlinkSync(first)
+    const second = source === 'dsh' ? join(f.dir, 'session.v5.jsonl') : join(f.dir, 'new.jsonl')
+    for (const [content, problem, en] of [['', '为空', 'empty'], ['{', '未读全', 'incomplete']]) {
+      fs.writeFileSync(second, content)
+      await ledger.refresh()
+      for (const id of [source, 'all']) {
+        const data = usageData(ledger, {}, 'zh-CN', id)
+        assert.ok(data.updated.includes(problem))
+        assert.ok(data.updated.includes('仅有缓存'))
+        const copy = summaryText(ledger, {}, 'en-US', id)
+        assert.ok(copy.includes(en))
+        assert.match(copy, /cached only/)
+        assert.match(cardData({ ledger, source: id, locale: 'zh-CN', now }).subtitle, /部分异常/)
+      }
+    }
+  })
+}

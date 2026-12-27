@@ -45,8 +45,9 @@ test('historyNote: unreadable dirs and dropped cache records get their own hones
   assert.equal(historyNote(fakeLedger({ unavailableDirs: 2 }), 'en-US'), '2 unreadable paths — totals may be low')
   assert.equal(historyNote(fakeLedger({ cacheDropped: 3 }), 'zh-CN'), '3 条缓存记录损坏，历史可能不全')
   assert.equal(historyNote(fakeLedger({ cacheDropped: 3 }), 'en-US'), '3 cache record(s) corrupt — history may be incomplete')
-  // A vanished log is the bigger story; it keeps priority over both new lines.
-  assert.equal(historyNote(fakeLedger({ lostFiles: 1, unavailableDirs: 2, cacheDropped: 3 }), 'zh-CN'), '1 份日志仅剩缓存，用量已保留')
+  const mixed = fakeLedger({ lostFiles: 1, unavailableDirs: 2, cacheDropped: 3 })
+  assert.equal(historyNote(mixed, 'zh-CN'), '2 处路径不可读 · 3 条缓存损坏 · 1 份仅有缓存')
+  assert.equal(historyNote(mixed, 'en-US'), '2 unreadable paths · 3 damaged cache entries · 1 cached only')
   // Healthy / unscanned states are unchanged.
   assert.equal(historyNote(fakeLedger(), 'zh-CN'), '')
   assert.equal(historyNote(fakeLedger({ scanned: false }), 'zh-CN'), '')
