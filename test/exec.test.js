@@ -52,8 +52,6 @@ test('a non-executable file is not treated as a command', { skip: !POSIX && 'pos
   }
 })
 
-// ── H12: relative PATH entries and writable executables are never trusted ──
-
 test('relative PATH entries are ignored so the result is always absolute', { skip: !POSIX && 'posix modes only' }, () => {
   const root = mkdtempSync(join(tmpdir(), 'exec-test-'))
   const savedPath = process.env.PATH
@@ -105,7 +103,6 @@ test('a group- or world-writable executable or directory is ignored', { skip: !P
   }
 })
 
-// ── 2026-11-28: 出图解释器（含 DSH_TOKEN_USAGE_PYTHON 覆盖值）的统一信任检查 ──
 test('isTrustedExecutable accepts only absolute, owned, non-writable files', { skip: !POSIX && 'posix modes only' }, () => {
   const root = mkdtempSync(join(tmpdir(), 'exec-trust-'))
   try {
@@ -153,8 +150,6 @@ test('isTrustedExecutable accepts only absolute, owned, non-writable files', { s
     rmSync(root, { recursive: true, force: true })
   }
 })
-
-// ── resolveHome: unusable values fall back instead of poisoning downstream mkdir ──
 
 test('resolveHome ignores unusable and pseudo-filesystem paths', () => {
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, DSH_HOME: process.env.DSH_HOME }

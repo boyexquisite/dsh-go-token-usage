@@ -80,6 +80,8 @@ test('cardData: rows, colors and provider labels for the image', async () => {
     const data = cardData({ ledger, scope: { sessionId: 'session-aaa' }, locale: 'zh-CN', now: NOW })
     assert.equal(data.title, 'Token 用量')
     assert.deepEqual(data.rows.map((row) => row.label), ['累计', '本对话', '今日', '近 7 天', '近 30 天'])
+    assert.match(data.rows[3].extra, /活跃 1 天$/)
+    assert.match(data.fallback.rows[4].extra, /1 active day$/)
     assert.equal(data.rows[0].color, '#3D6FD6')
     assert.match(data.rows[0].value, /^\d+(\.\d+)?[kMB]?$/)
     assert.deepEqual(data.models.map((m) => m.source), ['中转 · sta1n', '官方 · 账号'])
@@ -168,7 +170,6 @@ function writeRenderableHome(home) {
   writeFileSync(join(dir, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync(Buffer.from([header, call(0, 'deepseek-account', 'deepseek-flash', 10, 100, 5)].join('\n') + '\n')))
 }
 
-// ── V-01: hostile model/provider labels must not break image export ─────────
 test('renderUsageImage draws a card when model/provider names contain newlines and controls', { skip: !canRender() && 'host has no python3 + Pillow' }, async () => {
   const { home } = homeWithLog()
   const outDir = mkdtempSync(join(tmpdir(), 'dsh-render-hostile-'))
@@ -178,13 +179,16 @@ test('renderUsageImage draws a card when model/provider names contain newlines a
     const events = [
       header,
       call(0, 'custom-evil\tprovider\nname', 'evil\nmodel\u0001', 10, 100, 5),
+      call(2, 'custom-private\ud800', 'tool\ud800🙂', 10, 100, 7),
       call(1, 'custom-x', 'n'.repeat(5000), 10, 100, 6),
     ]
     writeFileSync(join(dir, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync(Buffer.from(events.join('\n') + '\n')))
     const ledger = new UsageLedger({ home, now: () => NOW })
     await ledger.refresh()
     const data = cardData({ ledger, scope: { sessionId: 'session-aaa' }, locale: 'zh-CN', now: NOW })
+    assert.ok(data.models.some(m => m.name === 'tool\ufffd🙂'))
     for (const model of data.models) {
+      assert.ok(model.name.isWellFormed() && model.source.isWellFormed())
       assert.ok(!/[\u0000-\u001f\u007f-\u009f]/.test(model.name), JSON.stringify(model.name))
       assert.ok(!/[\u0000-\u001f\u007f-\u009f]/.test(model.source), JSON.stringify(model.source))
       assert.ok([...model.name].length <= 28, model.name)
@@ -199,7 +203,6 @@ test('renderUsageImage draws a card when model/provider names contain newlines a
   }
 })
 
-// ── V-02: /proc or /sys under TMPDIR must never wedge the host ─────────────
 test('pickTempDir never hangs on a /proc or /sys TMPDIR (child process timeout guard)', () => {
   const fallbackHome = mkdtempSync(join(tmpdir(), 'dsh-temp-home-'))
   try {
@@ -230,7 +233,6 @@ test('pickTempDir never hangs on a /proc or /sys TMPDIR (child process timeout g
   }
 })
 
-// ── V-08: 0700 temp dir, 0600 JSON, cleanup after success and stale sweep ──
 test('renders use a private temp dir, clean it up and sweep stale ones', { skip: !canRender() && 'host has no python3 + Pillow' }, async () => {
   const { home } = homeWithLog()
   writeRenderableHome(home)
@@ -240,13 +242,11 @@ test('renders use a private temp dir, clean it up and sweep stale ones', { skip:
   const capture = join(captureDir, 'input.json')
   const modes = join(captureDir, 'modes.txt')
   const wrapper = join(captureDir, 'python-wrapper.sh')
-  // 2026-11-28 审查 P2-3：记录渲染进程**真正看到**的输入文件与它的临时目录的权限
-  // （$2 的父目录），而不是测试自己建的 captureDir。
+  // 在渲染进程中测量传入文件及其实际父目录的权限。
   const statCode = 'const fs=require("node:fs"),p=require("node:path");const f=process.argv[1];fs.writeFileSync(process.argv[2],[(fs.statSync(f).mode&0o777).toString(8),(fs.statSync(p.dirname(f)).mode&0o777).toString(8)].join("\\n"))'
   writeFileSync(wrapper, `#!/bin/sh\ncase "$1" in\n  -c) exec /usr/bin/env python3 "$@" ;;\nesac\ncp "$2" ${JSON.stringify(capture)}\n${JSON.stringify(process.execPath)} -e ${JSON.stringify(statCode)} "$2" ${JSON.stringify(modes)}\nexec /usr/bin/env python3 "$@"\n`)
   chmodSync(wrapper, 0o755)
-  // 2026-11-28: 清理只发生在插件自己的 base（`dsh-usage-<uid>`）里面，而且只按
-  // `run-` 前缀 + 年龄删。base 之外的任何同名条目都不再触碰。
+  // 只清理插件私有目录内过期的 run- 子目录。
   const uid = process.getuid?.()
   const base = join(tempRoot, `dsh-usage-${uid === undefined ? 'u' : uid}`)
   mkdirSync(base, { mode: 0o700 })
@@ -316,11 +316,10 @@ test('renders use a private temp dir, clean it up and sweep stale ones', { skip:
   }
 })
 
-// ── V-09: the async probe keeps the event loop free even with a hung python ─
 test('ensureRenderer probes asynchronously (a hanging interpreter does not block the loop)', { skip: !canRender() && 'host has no python3 + Pillow' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-hang-'))
   const hang = join(dir, 'python-hang.sh')
-  writeFileSync(hang, '#!/bin/sh\nsleep 30\n')
+  writeFileSync(hang, '#!/bin/sh\nexec sleep 30\n')
   chmodSync(hang, 0o755)
   try {
     const code = `
@@ -344,7 +343,6 @@ test('ensureRenderer probes asynchronously (a hanging interpreter does not block
   }
 })
 
-// ── V-04: no CJK font → English label fallback, not silent tofu ────────────
 test('render.py falls back to English labels when no CJK font is available', { skip: !canRender() && 'host has no python3 + Pillow' }, async () => {
   const { home } = homeWithLog()
   writeRenderableHome(home)
@@ -379,7 +377,6 @@ test('render.py falls back to English labels when no CJK font is available', { s
   }
 })
 
-// ── V-03: PNG secondary text must reach 4.5:1 on every painted background ──
 test('render.py MUTED text meets 4.5:1 contrast on all card backgrounds', { skip: !canRender() && 'host has no python3 + Pillow' }, () => {
   const script = `
 import importlib.util, sys
@@ -413,7 +410,6 @@ sys.exit(0 if worst >= 4.5 else 1)
   assert.ok(Number(worst) >= 4.5, `worst contrast ${worst}`)
 })
 
-// ── 2026-11-28: DSH_TOKEN_USAGE_PYTHON 覆盖值必须过同一道信任检查 ──────────
 test('an untrusted DSH_TOKEN_USAGE_PYTHON override is never probed', { skip: !canRender() && 'host has no python3 + Pillow' }, () => {
   const tools = mkdtempSync(join(tmpdir(), 'dsh-bad-python-'))
   const marker = join(tools, 'executed')
@@ -461,7 +457,6 @@ test('an untrusted DSH_TOKEN_USAGE_PYTHON override is never probed', { skip: !ca
   }
 })
 
-// ── 2026-11-28: 出图文件在 Python 启动前就必须是 0600 ──────────────────────
 test('the card file is created 0600 before the renderer opens it', { skip: !canRender() && 'host has no python3 + Pillow' }, () => {
   const { home } = homeWithLog()
   writeRenderableHome(home)
@@ -514,19 +509,22 @@ test('the card file is created 0600 before the renderer opens it', { skip: !canR
   }
 })
 
-// ── 2026-11-28: 可信的覆盖值（自建 0700 目录里的脚本）仍然能出图 ──────────
 test('a trusted DSH_TOKEN_USAGE_PYTHON override can still draw the card', { skip: !canRender() && 'host has no python3 + Pillow' }, () => {
   const { home } = homeWithLog()
   writeRenderableHome(home)
   const tools = mkdtempSync(join(tmpdir(), 'dsh-trust-py-'))
   const outDir = mkdtempSync(join(tmpdir(), 'dsh-trust-out-'))
   const fake = join(tools, 'python')
-  // 最小假解释器：`-c 'import PIL'` 直接成功；渲染时写 PNG 签名并打印尺寸 JSON。
+  // A trusted override must return a complete PNG matching the reported size.
+  const sample = join(PKG_ROOT, 'assets', 'placeholder.png')
+  const bytes = readFileSync(sample)
+  const width = bytes.readUInt32BE(16)
+  const height = bytes.readUInt32BE(20)
   writeFileSync(fake, [
     '#!/bin/sh',
     'if [ "$1" = "-c" ]; then exit 0; fi',
-    'printf "\\211PNG\\r\\n\\032\\n" > "$3"',
-    'printf "{\\"width\\":1080,\\"height\\":1500}"',
+    'cp ' + JSON.stringify(sample) + ' "$3"',
+    'printf %s ' + JSON.stringify(JSON.stringify({ width, height })),
     '',
   ].join('\n'))
   chmodSync(fake, 0o755)
@@ -549,7 +547,7 @@ test('a trusted DSH_TOKEN_USAGE_PYTHON override can still draw the card', { skip
     const out = JSON.parse(runNodeChild(code, { timeout: 30_000 }).trim())
     assert.equal(out.ok, true, out.message)
     assert.match(out.src, /^asset:usage-\d{8}-\d{6}-[a-z0-9]+\.png$/)
-    assert.equal(out.aspect, 0.72)
+    assert.equal(out.aspect, Math.round(width / height * 1000) / 1000)
     assert.equal(statSync(out.file).mode & 0o777, 0o600)
   } finally {
     rmSync(home, { recursive: true, force: true })
@@ -573,4 +571,43 @@ test('card and caption use one snapshot when totals change during rendering', { 
   assert.equal(image.todayTotals.calls, 1)
   assert.equal(image.todayCoverage.calls, 1)
   assert.equal(image.tokens, '180')
+})
+
+test('the renderer probes Pillow independently of the user project', { skip: !canRender() }, t => {
+  const project = mkdtempSync(join(tmpdir(), 'usage-project-'))
+  t.after(() => rmSync(project, { recursive: true, force: true }))
+  writeFileSync(join(project, 'PIL.py'), 'raise ImportError("a local module")\n')
+  const run = `
+    process.chdir(${JSON.stringify(project)})
+    import(${JSON.stringify(RENDER_URL)}).then(async r => {
+      console.log(JSON.stringify([!!(await r.ensureRenderer()), r.canRender()]))
+    })
+  `
+  assert.deepEqual(JSON.parse(runNodeChild(run)), [true, true])
+  assert.deepEqual(readdirSync(project), ['PIL.py'])
+})
+
+test('a fontless host can render English labels and wide names with either Pillow default font', { skip: !canRender() }, t => {
+  const dir = mkdtempSync(join(tmpdir(), 'usage-fontless-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const script = `
+import json, runpy, sys
+from PIL import ImageFont
+card = runpy.run_path(sys.argv[1])["render"]
+scope = card.__globals__
+scope["REGULAR_PATH"] = scope["BOLD_PATH"] = None
+scope["CJK_OK"] = False
+args = {"title": "用量", "fallback": {"title": "Token usage"},
+        "rows": [{"label": "All", "value": "—", "meta": "Hit rate —"}],
+        "models": [{"name": "很长的名字…🙂" * 8, "value": "125k"}]}
+old = getattr(ImageFont, "load_default_imagefont", ImageFont.load_default)
+for face in (ImageFont.load_default, old):
+    ImageFont.load_default = face
+    title = scope["font"](40)
+    assert getattr(title, "size", 0) == 40 or getattr(title, "card_scale", 0) > 1
+    assert card(args, sys.argv[2])["title"] == "Token usage"
+  `
+  const output = join(dir, 'bitmap.png')
+  execFileSync('python3', ['-B', '-c', script, RENDER_PY, output], { timeout: 15_000 })
+  assert.ok(statSync(output).size > 2000)
 })

@@ -8,6 +8,8 @@ import {
   isDayKey,
   lastDays,
   percent,
+  sanitizeBucket,
+  sanitizeCoverage,
   sumDays,
   totalTokens,
   usageOf,
@@ -50,6 +52,9 @@ test('cacheHitRate: prompt = uncached + cache reads + cache writes', () => {
 
 test('compact: k / M / B boundaries', () => {
   assert.equal(compact(980), '980')
+  assert.equal(compact(3735), '3.74k')
+  assert.equal(compact(2085), '2.09k')
+  assert.equal(compact(999_500_000_000), '1T')
   assert.equal(compact(8_823), '8.82k')
   assert.equal(compact(12_400), '12.4k')
   assert.equal(compact(186_000), '186k')
@@ -108,4 +113,22 @@ test('settlementOf: message usage, attempt stream sample, compaction excluded', 
 test('day keys validate the full ISO calendar date without normalizing overflows', () => {
   for (const key of ['0099-08-01', '2000-02-29', '2026-12-31']) assert.equal(isDayKey(key), true)
   for (const key of ['2026-02-31', '1900-02-29', '2026-06-31', '2026-00-00']) assert.equal(isDayKey(key), false)
+})
+
+test('calendar keys round-trip across the year 0099 and extreme timestamps', () => {
+  assert.deepEqual(lastDays('0100-01-01', 2), ['0099-12-31', '0100-01-01'])
+  assert.deepEqual(lastDays('0000-01-01', 7), ['0000-01-01'])
+  assert.deepEqual(lastDays('2026-02-30', 3), [])
+  assert.deepEqual(lastDays('2026-02-28', Infinity), [])
+  for (const time of [NaN, Infinity, -8.64e15, 8.64e15, Date.UTC(9999, 11, 31, 23)]) {
+    assert.ok(isDayKey(dayKey(time)))
+  }
+})
+
+test('cached counters must be integers and the total must be exact', () => {
+  const base = { ...emptyTotals(), calls: 1, input: 5 }
+  assert.equal(sanitizeBucket({ ...base, input: 0.75 }), undefined)
+  assert.equal(sanitizeBucket({ ...base, cached: Number.MAX_SAFE_INTEGER }), undefined)
+  assert.deepEqual(sanitizeCoverage({ a: 0.5, b: 2, c: 1e20 }), { b: 2 })
+  assert.equal(usageOf(event({ inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 5 })), undefined)
 })

@@ -1,9 +1,3 @@
-// Locale / caption / verify-note contracts shared by the panel and the image.
-//
-// These tests use fake ledger objects on purpose: the shapes below are the
-// contract with ledger-audit's sourceState()/compareRecount() fields
-// (unavailableDirs, cacheDropped, skippedDirs) and must stay stable even while
-// the real ledger is being changed in parallel.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { historyNote, imagePanelData, sourceLabel, verifyLine, words } from '../lib/view.js'
@@ -47,12 +41,12 @@ function fakeLedger(state = {}, comparison = {}) {
 const len = (text) => [...text].length
 
 test('historyNote: unreadable dirs and dropped cache records get their own honest line', () => {
-  assert.equal(historyNote(fakeLedger({ unavailableDirs: 2 }), 'zh-CN'), '2 个目录读不了，新日志可能没计入')
-  assert.equal(historyNote(fakeLedger({ unavailableDirs: 2 }), 'en-US'), '2 dir(s) unreadable — new logs may be missing')
+  assert.equal(historyNote(fakeLedger({ unavailableDirs: 2 }), 'zh-CN'), '2 处日志路径不可读，可能漏计')
+  assert.equal(historyNote(fakeLedger({ unavailableDirs: 2 }), 'en-US'), '2 unreadable paths — totals may be low')
   assert.equal(historyNote(fakeLedger({ cacheDropped: 3 }), 'zh-CN'), '3 条缓存记录损坏，历史可能不全')
   assert.equal(historyNote(fakeLedger({ cacheDropped: 3 }), 'en-US'), '3 cache record(s) corrupt — history may be incomplete')
   // A vanished log is the bigger story; it keeps priority over both new lines.
-  assert.equal(historyNote(fakeLedger({ lostFiles: 1, unavailableDirs: 2, cacheDropped: 3 }), 'zh-CN'), '1 个日志已不存在，历史按缓存保留')
+  assert.equal(historyNote(fakeLedger({ lostFiles: 1, unavailableDirs: 2, cacheDropped: 3 }), 'zh-CN'), '1 份日志仅剩缓存，用量已保留')
   // Healthy / unscanned states are unchanged.
   assert.equal(historyNote(fakeLedger(), 'zh-CN'), '')
   assert.equal(historyNote(fakeLedger({ scanned: false }), 'zh-CN'), '')
@@ -61,10 +55,10 @@ test('historyNote: unreadable dirs and dropped cache records get their own hones
 test('verifyLine names skipped dirs inside the 40-char toast budget', () => {
   const line = verifyLine(fakeLedger({}, { skippedDirs: 2 }), undefined, 'zh-CN')
   assert.ok(line.startsWith('核对不完整'), line)
-  assert.ok(line.includes('2 处读不了'), line)
+  assert.ok(line.includes('2 处未读全'), line)
   assert.ok(len(line) <= 40, `${len(line)}: ${line}`)
   const en = verifyLine(fakeLedger({}, { skippedDirs: 2 }), undefined, 'en-US')
-  assert.ok(en.includes('2 dir(s) unreadable'), en)
+  assert.ok(en.includes('2 read errors'), en)
   assert.ok(len(en) <= 40, `${len(en)}: ${en}`)
   // Never returns a number cut by the budget.
   const long = verifyLine(fakeLedger({}, { skippedDirs: 1234, lostFiles: 99 }), undefined, 'zh-CN')
@@ -85,7 +79,7 @@ test('imagePanelData rebuilds the caption in the current locale', () => {
   // Old stored image objects (caption only) still render their caption.
   assert.equal(imagePanelData({ src: image.src, aspect: image.aspect, caption: '旧语言' }, 'en-US').imageCaption, '旧语言')
   // The placeholder keeps following the locale.
-  assert.match(imagePanelData(null, 'en-US').imageCaption, /Generate image/)
+  assert.match(imagePanelData(null, 'en-US').imageCaption, /Create card/)
 })
 
 test('unknown locales fall back to Chinese, matching the manifest fallback', () => {

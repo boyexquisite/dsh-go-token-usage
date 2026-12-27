@@ -2,105 +2,67 @@
 
 [English](README.en.md) | 中文
 
-给 [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) 手机 App 的原生多客户端 Token 用量插件：输入框上方的状态条、对话「插件」页签里的面板、每条回复的用量脚注，还能生成一张用量卡片。默认统计本机 DSH 会话日志，并可选开启 **Codex CLI**、**Antigravity CLI（反重力）** 与 **Claude Code** 本机历史用量统计，支持统一汇总、按客户端筛选与各客户端占比。状态条尾部还会跟一个 DeepSeek 峰谷价标签，点开有价目表。数字全部来自本机会话记录，运行时不联网、不估算。
+在 [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) 的「插件」页签查看 Token 用量。默认只统计当前主机的 DSH 会话，可单独开启 **Codex CLI、Antigravity CLI（反重力）和 Claude Code**。面板、输入框上方的状态条和回复脚注都使用本地数据。
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg" width="300" alt="在 dsh-go App 侧栏「插件」页签里的实际样子">
+  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg" width="270" alt="App 对话详情里的插件入口">
+  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/preview.png" width="356" alt="四个客户端的用量卡，使用示例数据">
 </p>
 
-生成的用量卡（示例数据）：
+## 安装与升级
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/preview.png" width="260" alt="生成的用量卡（示例数据）">
-</p>
-
-## 功能
-
-| 位置 | 内容 |
-|---|---|
-| 状态条 | `本对话 8.8M · 今日 245M · 谷价`，尾部跟 DeepSeek 峰谷价（图标随状态换成金币 / 警示），点开面板 |
-| 面板 | 下拉切换全部、DSH 和已检测并启用的客户端；累计 / 客户端占比 / 本对话（DSH）/ 今日 / 近 7 天 / 近 30 天；命中率、日均、覆盖天数；今日模型（标注官方 / 中转 / 订阅 / Codex / 反重力 / Claude 来源） |
-| 峰谷价面板 | 当前计费、下次切换时刻，flash / pro 按输入 / 缓存命中 / 输出列出谷价与峰价（中文界面人民币，英文界面美元） |
-| 回合脚注 | 每条回复这一轮的 tokens 与缓存命中（中转完全不报缓存计数时只显示 tokens） |
-| 生成图片 | 主机异步画一张竖版卡片，直接显示在面板底部（未生成时是占位图），截图分享（需要 `python3` + Pillow）；每张卡只显示在生成它的对话里 |
-| 核对 | 用原始日志整卷重算，和面板数字对账 |
-
-## 安装
+在运行 DSH Web 的主机上，用引擎所属用户执行。先装好 `dsh` 和 `pnpm`。
 
 ```sh
-npx dsh-go-token-usage install
+npx dsh-go-token-usage@latest install
+npx dsh-go-token-usage@latest status
 ```
 
-或者直接装进 profile：
+安装后在 App 切换一次主机或重开 App。升级了代码或桥接时，重启 DSH Web 后再看面板。显式停用的插件会保持停用，可在插件管理中开启。
 
-```sh
-dsh plugin --profile web add dsh-go-token-usage
-```
+- **手机本机引擎**自带桥接。远程主机通过 SSH 接入时需要桥接，安装器会按需下载。DSH Remote 连接不显示原生插件界面。
+- **已有桥接**时，可执行 `dsh plugin --profile web add dsh-go-token-usage`，或使用安装器的 `plugin` 子命令。`bridge` 只处理桥接，`install --no-bridge` 跳过桥接。
+- **预览变更**用 `install --dry-run`。`--profile <名称>` 默认是 `web`。`--from` 接受 npm 包、压缩包或本地目录，目录会先复制到 `$DSH_HOME/dsh-go/plugins/dsh-go-token-usage`。
+- **桥接升级**会校验[固定版本](https://github.com/ccch1mneyyy/dsh-Go/tree/a043d6df6afbe773ac643c2e166096b5beec5675/runtime/bridge/dsh-go-bridge)的逐文件 SHA-256。安装器识别未修改的旧版并备份升级，保留自定义桥接和另行安装的桥接。若旧版导致 DSH 0.3 面板返回 HTTP 400，先看 `status`。只有确定要替换本地改动时才用 `bridge --force`。原目录会保留为 `dsh-go-bridge.bak-<时间戳>`，注册失败时会尝试还原。即使指定 `--force` 也会跳过手机内置桥接。
 
-远程主机（服务器 / PC）请用上面的安装器，或在直接装插件前先装好 dsh-go 桥接，否则没有原生界面。重新运行安装命令即可升级已装的旧版本；`--force` 强制重装。装完在 App 里切一下主机（或重开 App），让它重读插件清单。
+## 选择客户端
 
-安装器还支持三个子命令：`bridge`（只装桥接）、`plugin`（只装插件）、`status`（查看已装内容）；常用参数有 `--profile <名>`、`--from <npm spec/tarball/目录>`、`--no-bridge`、`--force`、`--dry-run`（只打印计划）。**`--force` 会覆盖已装文件（包括本机对桥接做过的本地加固），非必要不要用**；但重装桥接前会先把旧桥接备份到 `<桥接目录>.bak-<时间戳>` 并列出与 pin 不同的文件，换入失败会还原。手机本机引擎（存在 `/etc/dsh-app/runtime.json`）自带的内置桥接不会被 `--force` 替换。
+首次只检测日志目录是否存在、能否访问。展开面板底部的「多客户端统计」或检测提示，按需开启。**全部开启**也包含将来检测到的客户端。升级保留已保存的选择，原先只启用了 Codex 和反重力的用户可以单独开启 Claude。
 
-## 注意事项
+| 客户端 | 默认读取位置 | 指定日志目录 |
+|---|---|---|
+| DSH | `$DSH_HOME/sessions/` | `DSH_HOME` 指定引擎目录 |
+| Codex CLI | `${CODEX_HOME:-~/.codex}/sessions/**/*.jsonl` | `DSH_TOKEN_USAGE_CODEX_DIR` |
+| 反重力 | `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/conversations/*.db` | `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR` |
+| Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/**/*.jsonl` | `DSH_TOKEN_USAGE_CLAUDE_DIR` |
 
-- **需要 dsh-go 桥接**：原生界面只在带桥接的主机上显示——手机本机引擎自带；远程主机用 `npx dsh-go-token-usage install` 装（会从上游 GitHub 下载桥接）。经 **DSH Remote** 连接时不显示。
-- **装完要重读**：在 App 里切一下主机（或重开 App）；之后改清单（`package.json`）自动生效，改 `lib/` 里的代码要重启引擎。
-- **生成图片**：主机需要 `python3` + Pillow 和一个中文字体（Noto CJK / 文泉驿 / 微软雅黑 / PingFang 任一；完全找不到中文字体时会自动改用英文标签出图，不会显示方块）；没有 Python/Pillow 会提示；python 在非常规位置时可用 `DSH_TOKEN_USAGE_PYTHON=<绝对路径>` 指定（覆盖值和 PATH 里的同名程序一样要过所有者/祖先可写检查：不是绝对路径、或被第三方可替换的解释器不会被采用）；出图走延后效果，慢一点也不会丢点按。图片只显示在生成它的对话里，文件留在本机插件包 `assets/`（最近 3 张，且不会删掉其它对话正在显示的图），App 里不能长按保存，截图分享。
-- **只算本机（支持多客户端可选接入）**：默认只统计本机 `$DSH_HOME` 的 DSH 会话，换主机各算各的；子智能体计入「窗口 / 累计」，不计入「本对话」。外部数据源（**Codex CLI**、**Antigravity CLI** 和 **Claude Code**）为**可选功能**：面板底部列出默认路径，支持单独或全部开启（或通过环境变量 `DSH_TOKEN_USAGE_SOURCES=all|codex,antigravity,claude` / 插件配置开启）；开启后顶部出现客户端筛选与各客户端占比，「本对话」仍保持当前 DSH 会话语义，未安装的客户端自动隐藏。
-- **自动检测**按本机日志目录识别客户端。升级保留原选择，已开启旧版统计的用户可以在「客户端管理」单独开启 Claude。已计入的历史在原文件消失后继续保留。展开面板底部的「常用操作」即可复制统计、生成图片、核对或刷新。
-- **自定义目录与环境变量**：Codex 默认读 `${CODEX_HOME:-~/.codex}/sessions/**/*.jsonl`（可用 `DSH_TOKEN_USAGE_CODEX_DIR` 直接覆盖）；Antigravity 默认读 `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/conversations/*.db`（可用 `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR` 直接覆盖），严格只读打开、兼容 WAL 模式，不影响正在运行的客户端。Claude Code 默认读 `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/**/*.jsonl`（可用 `DSH_TOKEN_USAGE_CLAUDE_DIR` 覆盖）。
-- **清晰区分三态边界**：面板和客户端占比表明确区分「没有数据」「读取失败」「确实为零」与「未检测到」；单个客户端目录损坏或缺少内置 `node:sqlite` 时只会标记该端异常，不影响其他客户端与面板运行。
-- **第一次慢几秒**：首次运行要扫一遍历史会话（约 5~10 秒，取决于日志大小），面板数字会稍后出现。首次冷扫会把每个 zstd 日志文件整体读入内存（解压本身是流式的），内存峰值约等于最大单个日志文件大小（默认单文件上限 128MB）。
-- **面板会说明数据边界**：目录读不了时提示「N 个目录读不了，新日志可能没计入」；缓存记录损坏时提示「N 条缓存记录损坏，历史可能不全」。
-- **命中率**按有完整计数的调用计算，缓存读取 ÷（未缓存输入 + 缓存读取 + 缓存写入），最多显示两位小数。部分上报时标为「已报命中率」，下方「已报 / 总调用」显示统计范围。没有可用输入时显示「—」。旧缓存会优先从日志补算，缺少分母又无法恢复的记录保留用量，计算命中率时同时排除其读取量和输入量。
-- **日志没了也不会静默清零**：扫过的历史留在本地缓存里，日志被引擎清理或手动删掉后照常计入，面板注明「N 个日志已不存在，历史按缓存保留」；插件从没扫到过的日志（比如装插件前就清掉的）无法恢复，面板会写明「本机没有会话日志，只含实时调用」，而不是悄悄显示 0。换 `$DSH_HOME` 等于换一套账本；日期按主机本地时区分天。
+未保存选择时，可在启动引擎前设置 `DSH_TOKEN_USAGE_SOURCES=codex,claude`，或设为 `all`。检测到且启用的客户端会出现在顶部下拉框。选择「全部」可查看累计占比。停用某端后会从合计中移除，保留本地历史缓存。使用同一 `DSH_HOME` 的引擎共享已保存的选择，复制和出图前会复查设置。「本对话」始终指当前 DSH 会话，子智能体仅计入时间窗口与累计。
 
-## 兼容
+## 阅读统计
 
-- 插件宿主半侧：DSH `^0.3.0-rc.2`（`assistant/attempt`、`message.source`、`session/end-seed` 等日志字段自 `0.2.1-rc.2` 起兼容）；当前在 DSH `0.3.0-rc.2` 实测；
-- 原生界面额外需要 dsh-go 桥接（当前在 `dsh-go-bridge` 0.4.0 实测）：手机本机引擎自带，远程主机用安装器装；
-- Node 22.19+（用到 `zlib` 的 zstd 解码；Antigravity CLI 数据源另需内置 `node:sqlite`；DSH 0.3 本身要求 Node 24.9+）；
-- 经 DSH Remote 连接时不显示原生界面（App 限制）。
+- **用量**等于未缓存输入、缓存读取、缓存写入与输出之和。输出已含的推理 token 不重复加。今日、近 7 天和近 30 天按主机本地日期分组，日均按有记录的天数计算。
+- **命中率**使用同一批有完整计数的调用，按 `缓存读取 ÷（未缓存输入 + 缓存读取 + 缓存写入）` 计算，面板最多显示两位小数。极小的非零值和接近全命中的值会保留边界提示。只有部分调用上报时显示「已报命中率」和「已报 / 总调用」。缺少分母的记录仍计入用量，命中率的分子和分母同时排除这些记录。没有有效分母时显示 `—`。
+- **常用操作**将「复制统计」「生成图片」「核对」「刷新」收在同一折叠区。dsh-go 1.9.2 使用普通字号时，操作区达到 284 dp 即每行两个按钮。窄屏或大字模式会自动换行。复制结果包含完整整数、命中量和分母。图片按对话和筛选项分别显示，可截图保存。较旧的桥接可能先显示占位图。
+- **核对**独立重读所选日志，逐会话比较 token 明细、调用数、日期、模型及缓存覆盖。日志已删除或变短时单列保留的历史。扫描时日志有更新会提示再试。核对较慢时会转入后台，完成后更新面板。
+- **状态条与脚注**显示本对话、今日用量和每轮统计。峰谷价面板使用北京时间，节假日表覆盖 2026–2027 年。价格表是本地快照，实际计价见 [DeepSeek 官方说明](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。
 
-## 特殊环境（安卓 root / proot / 无线调试）
+## 数据和隐私
 
-- **proot / 安卓 FUSE**：`readdir` 的 `d_type` 不可靠（普通文件会被报成符号链接），插件一律用 `stat` 判定类型并跟随位于合法数据根目录内的符号链接（也允许 `$DSH_HOME/sessions` 或各外部源根目录本身为符号链接，但拒绝内部指向根目录之外的逃逸链接），proot 下也能正常统计；`/sdcard` 一类 FUSE 文件系统 mtime/ctime 可能不精确，识别不到 ctime 时退回 mtime + size 判断。
-- **root**：插件只读写 `$DSH_HOME` 下的会话日志与缓存，不联网、不读凭据；缓存文件权限 `0600`、目录 `0700`。以 root 跑安装器时会提示：确保 DSH 引擎用同一用户运行，否则它可能读不到刚装的文件。
-- **无线调试 / ADB**：用 `adb shell` 或 root shell 装插件时，文件 owner 可能不是 App 引擎用户；请在引擎同一用户下执行 `dsh plugin --profile web add …`。插件不监听端口、不暴露服务。
-- **安装器供应链**：桥接按 pinned commit 下载并逐文件校验 SHA-256；自定义 `DSH_GO_BRIDGE_REF`（需为 40 位 commit SHA）默认被拒绝，只有同时设 `DSH_GO_BRIDGE_ALLOW_UNPINNED=1` 确认已自行核对内容后才放行并跳过哈希校验；`dsh`/`pnpm` 也只从安全的 PATH 目录解析（跳过 world-writable 目录）。
-- **异常/恶意文件**：会话路径若是 FIFO、设备、超大文件或指向它们的符号链接会被安全跳过（单日志 128MB、单行 32MB、缓存 64MB 上限），不会卡住引擎或吃爆内存；跳过原因会在面板提示。
-- **只读文件系统 / 权限不足**：会话读得到就照常统计；缓存写不进去只会变慢（每次重新扫描），面板仍可用。缓存被另一个进程占着时是**异步等锁**（最多 1.5 秒，不卡面板），等不到就等下一次写入。
-- **root 与 App uid 混用**：换用户后缓存读写权限不一致时，面板提示「缓存读写用户不一致，历史可能不全」，并且**不会覆盖**对方写的缓存；安装器不会自动改属主（以 root 运行时只提示一句）：引擎必须用装插件时的同一用户运行，或自己 `chown -R` 到引擎用户。
-- **没有 HOME / 没有 passwd 条目**：`$DSH_HOME` → `HOME` → `USERPROFILE` → `os.homedir()` → 当前目录逐级回退，不会让插件挂不上；安卓建议显式设置 `DSH_HOME`。
-- **ADB / 本地目录安装**：`--from <目录>` 会先复制到 `$DSH_HOME/dsh-go/plugins/<包名>` 再安装，不会给引擎留一个指向 npx 缓存/ADB 临时目录/私有目录的 `link:`。
-- **没有 /tmp 的安卓**：出图的临时文件会退到缓存目录下的 `tmp/`；20 秒轮询在没有新数据时不重写索引（省电、少碰 FUSE）。
-- **Windows**：安装器不支持 Windows（只执行 `.exe`/`.com`，不执行 npm 生成的 `.cmd`/`.bat`/无扩展名 shim，会直接报错退出）。Windows 用户请用 WSL 安装，或手动把包目录放到 `$DSH_HOME/dsh-go/plugins/<包名>` 后执行 `dsh plugin --profile web add <目录>`。
-- **`DSH_HOME` 不能指向伪文件系统**：`/proc`、`/sys`、`/dev` 不接受普通 mkdir，Node 的 recursive mkdir 在这些路径上会卡死；安装器检测到会立刻失败并提示，换一个正常目录即可。
+插件运行时不联网，不保存聊天正文或凭据。外部统计只读取已启用的日志。设置、计数、时间、模型、文件路径和去重标识保存在 `$DSH_HOME/cache/dsh-go-token-usage/`。切换主机或 `DSH_HOME` 会切换账本。日志删除后会保留已记录的用量，安装前已经消失且没有缓存的历史无法恢复。
 
-## 隐私
+首次扫描或解析器升级后可能需要重读大量文件，耗时随日志量和设备而变。面板打开期间每 20 秒检查变化。「刷新」还会重试读取失败的文件和恢复访问权限的索引。面板区分无数据、零用量、仅缓存、部分异常和读失败。
 
-未开启外部统计时只检测目录是否存在及能否访问。开启后只读对应的本机会话日志，缓存统计数字、时间、模型名、文件信息和去重标识，不保存聊天正文，不访问凭据。运行时不联网。
+卡片由主机上的 Python 3 和 Pillow 生成。可用 `DSH_TOKEN_USAGE_PYTHON` 指定可信解释器的绝对路径。没有中文字体时自动使用英文。图片留在插件的 `assets/` 目录，轮换最近三张并保护其他对话正在展示的卡片。发布包只包含占位图。
 
 <details>
-<summary>细节与已知边界</summary>
+<summary>统计细节与兼容性</summary>
 
-- 统一口径：所有客户端归一化后均为 `tokens = 未缓存输入 + 缓存读取 + 缓存写入 + 输出`；命中率 = 缓存读取 ÷ 提示词总量；推理 tokens 已含在输出内不重复累加；
-  - **DSH**：与引擎 `tokenUsage` 投影一致；
-  - **Codex CLI**：从 `event_msg` (`payload.type = "token_count"`) 的 `total_token_usage` 做单调差分（自动去重、过滤压缩上下文估算、处理累计值回退与 fork/subagent 继承前缀），把 `cached_input_tokens` 从 `input_tokens` 拆出避免双计，模型取自 `turn_context`；
-  - **Antigravity CLI**：通过 Node 内置 `node:sqlite` 只读访问 `conversations/*.db`（兼容活跃 WAL），解析 `gen_metadata` 的 Protobuf `ModelUsageStats`（`cache_read_tokens` 独立于未缓存 `input_tokens`，`thinking` 与 `response` 已含在 `output_tokens` 内），通过 `steps.metadata` 按 `response_id` 精确归属时间戳并去重，同时校验 `.db` 与 `.db-wal` 指纹做增量扫描；
-  - **Claude Code** 读取项目和子代理日志中的 assistant 用量，缓存读取与创建分开计算。相同消息 ID 的多个内容块取最后一份有效计数，跨文件按响应去重。
-- 重试/失败的模型调用也计入（引擎同样计入）：取该次 `assistant/attempt` 流里最后一个 usage 样本；同一轮同一步的重复结算按「替换」处理，`llm/retry-started` 之后的结算算新调用；压缩摘要调用不计（引擎也不计）；
-- 「本对话」只算当前会话自身，子智能体计入窗口与累计；
-- fork/seed 会话的继承前缀按 `session/end-seed` 跳过，不重复计；如果父会话日志已不在本机，这部分用量不会凭空补回来；
-- 会话按 id 去重：移动/复制 `$DSH_HOME`、或同一会话出现在两个项目目录，都只会算一次；
-- 扫描不信任 `readdir` 的 `d_type`（安卓 proot/FUSE 下会把普通文件报成符号链接），一律用 `stat` 判定类型并跟随位于合法根目录内的符号链接（包括根目录自身为符号链接），拒绝内部逃逸链接——proot 环境也能正常统计；
-- 日志按 zstd 帧流式解析：解压后内存有界（压缩文件本身按文件大小读入），单个大帧会流式解码；
-- 中转不返回 cache 字段时命中率显示「—」，推理未上报时显示「—」；
-- 首次运行扫一遍历史会话（约 5~10 秒，取决于日志大小），之后增量更新；缓存 `$DSH_HOME/cache/dsh-go-token-usage/index.json` 只存数字、模型名、本机会话文件路径和还没落盘的实时调用；
-- 每个会话优先读最新代际；若最新一代为空、比已统计的旧代际短或读不了，就保留更完整的那份，历史不归零（面板会提示「N 个日志读不了」）；同名 `.jsonl` 与 `.jsonl.zstd` 并存时选较新的文件；旧代际不重复计，`compression: none` 也认；
-- 缓存里保存过的历史在日志消失后继续计入，并标记来源已丢失（面板与「核对」都会写出来）；DSH 缓存格式 v11（`index.json`，兼容读取 v6–v10，更高版本只读不覆盖；外部源缓存独立存于 `external-index.json` v1）；主机的时区变了会重读现有日志重新分天；
-- 面板「核对」会把原始日志整卷重算、按会话对账：一致显示 `核对：一致 · …`；已丢失日志的部分单独标成 `N 个日志已丢失`，不再误报「差」；完全找不到会话日志目录时显示「核对：跳过」；只有真正算不上的差额才显示 `核对：差 … tokens`。
-- 核对会逐个会话比较输入、缓存读写、输出、推理和缓存读数的覆盖范围。即使总量和调用次数相同，明细有差异也会提示「用量明细或缓存覆盖不一致」。
+- DSH 按引擎的用量规则处理多代 JSONL 和 zstd 日志。同一次尝试的重复结算覆盖旧值，单独计费的重试保留，跳过继承前缀和压缩摘要。相同会话的多份副本只计一次。旧索引缺少命中率分母时，会尝试用可读日志或可核实的日期和回合明细恢复。
+- Codex 读取 `token_count`，结合累计值与单次用量处理状态回显、重置和子会话继承。输入内含的缓存读取会先拆出。子会话缺少首笔明细时，如果无法判断累计值是否已清零，仅保留能确认的增量，提示部分异常，并将这笔排除在命中率之外。
+- 反重力通过 `node:sqlite` 只读访问 `gen_metadata`，统计时兼顾活跃 WAL。如果非空 WAL 暂时缺少配套的共享内存文件，保留已有统计并稍后重试。宿主缺少 SQLite 支持时只影响这一端。
+- Claude 按响应合并流式计数，优先使用缓存创建总量，缺失时合计两个有效期的写入量。反重力和 Claude 跨文件按响应去重。某个分段缺少消息 ID 时，Claude 会用日志中能唯一对应的请求 ID 或分段 UUID 补齐，索引只保留这些标识的摘要。对应关系有冲突时会提示部分异常。没有稳定 ID 的导出可能无法识别所有副本。
+- DSH 索引为 `index.json` v11，可读 v6–v10。外部索引为 `external-index.json` v1，选择保存在 `external-config.json`。遇到更高版本或权限不匹配会保留原文件。请使用同一用户管理引擎和缓存。
+- 插件要求 Node 22.19+，还需满足所装 DSH 的要求。实测 DSH `0.3.0-rc.2` 声明 Node `^24.22.3 || >=26.13.1`。安卓 proot / FUSE 按实际文件类型检查路径，支持目录内链接。请将 `DSH_HOME` 指向可写的普通目录。Windows 建议使用 WSL，安装器无法直接执行 `.cmd` 和 `.bat` 启动器。
 
 </details>
 
@@ -111,19 +73,20 @@ dsh plugin --profile web remove dsh-go-token-usage
 ```
 
 <details>
-<summary>开发 / 发布</summary>
+<summary>开发与发布</summary>
 
 ```sh
+npm install
 npm test
 node "$DSH_HOME/skills/dsh-go-plugin/kit/bin/check.mjs" "$PWD" --load
-node scripts/release.mjs <version> --dry-run   # 预检并打印计划，不改文件、不动 git
-node scripts/release.mjs <version>             # 改版本 + 打 tag + atomic push；Actions 自动 npm publish 和 Release
+node scripts/release.mjs <version> --dry-run
+node scripts/release.mjs <version>
 ```
 
-发版脚本会先校验：cwd 是仓库根、当前分支是 `main`（可用 `--branch` 显式指定）、工作区干净、版本严格递增（拒绝降级/前导零）、`CHANGELOG.md` 有对应非空小节、本地与远端都没有同名 tag、本地分支不落后/分叉。任何失败都会在改动前拒绝并打印回滚指引；push 是 atomic 的，失败不会在远端留下"有 tag 没分支"的半截状态。
+`npm test` 会先做引用和 inode 身份检查。发布脚本要求干净的工作树、递增版本、非空变更记录以及未使用的标签，检查本地与远程分支后一起推送提交和标签。默认分支为 `main`，可通过 `--branch` 指定。GitHub Actions 负责发布 npm 包和 GitHub Release。
 
 </details>
 
 ## 许可
 
-MIT。安装器会按需从上游 [ccch1mneyyy/dsh-Go](https://github.com/ccch1mneyyy/dsh-Go) 下载 `dsh-go-bridge`，本仓库不转存该代码。
+[MIT](LICENSE)。桥接从 [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go) 上游下载。

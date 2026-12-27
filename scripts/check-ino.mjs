@@ -1,20 +1,6 @@
 #!/usr/bin/env node
-// inode 身份体检：防止「只比 dev:ino」的身份校验回潮。
-//
-// 背景：inode 号会被内核复用 —— ext4 上 unlink / rmdir 之后立刻重建同名对象，新对象
-// 很可能拿到刚释放的那个 ino（同名目录实测 200/200，同名文件视分配器状态而定，CI 上中过）。
-// 只比 dev:ino 的校验会把「同名新对象」当成旧对象：旧删除确认删掉新数据、回滚删掉别人
-// 刚建的文件、锁释放删掉别人的活锁。2026-12-02 修过一轮（dsh-go-files / token-usage /
-// api-balance 三个仓库同一类问题），这个脚本就是那一轮之后加的门。
-//
-// 规则：出现 `.ino` 的代码行，必须满足其一 ——
-//   1) 同一行还比了 birthtime / ctime（复合身份：重建出来的对象必然对不上）；
-//   2) 同一行用了 idOf( / fileIdOf( / dirIdOf( / lockIdOf(（身份是集中定义、有注释的）；
-//   3) 行内或上一行有 `ino-ok: 理由` 注释（说清这里为什么只比 inode 是安全的）。
-//
-//   node scripts/check-ino.mjs
-//
-// 退出码 0 = 所有 .ino 都有说法；1 = 有裸 inode 比对。
+// 删除再创建时，内核可能复用 inode。身份校验要包含时间戳或调用统一的身份函数。
+// 只需比较 inode 的场景，在本行或上一行用 ino-ok 写明理由。
 import fs from 'node:fs'
 import path from 'node:path'
 

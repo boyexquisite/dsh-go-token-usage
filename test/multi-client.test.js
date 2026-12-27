@@ -11,7 +11,7 @@ import { apply } from '../lib/index.js'
 import { canRender, cardData, renderUsageImage } from '../lib/render.js'
 import { hasBuiltinSqlite } from '../lib/sources/antigravity.js'
 import { totalTokens } from '../lib/tally.js'
-import { historyNote, summaryText, usageData, usageView, verifyLine } from '../lib/view.js'
+import { historyNote, stripData, summaryText, usageData, usageView, verifyLine } from '../lib/view.js'
 
 const SQLITE_OK = await hasBuiltinSqlite()
 const NOW = new Date(2026, 11, 20, 14, 0, 0).getTime()
@@ -458,5 +458,124 @@ test('multi-client: cross-file deduplication for Codex session copies and Antigr
     rmSync(home, { recursive: true, force: true })
     rmSync(codexDir, { recursive: true, force: true })
     rmSync(agyDir, { recursive: true, force: true })
+  }
+})
+
+test('cached, mixed and partial client histories keep their labels in the panel, copy and PNG', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'usage-client-label-'))
+  const dir = join(home, 'claude')
+  mkdirSync(join(home, 'sessions'))
+  mkdirSync(dir)
+  const write = id => writeFileSync(join(dir, id + '.jsonl'), JSON.stringify({
+    type: 'assistant', timestamp: NOW, message: { id, usage: { input_tokens: 100 } },
+  }) + '\n')
+  const ledger = new UsageLedger({ home, now: () => NOW, externalSources: { claude: { dir } } })
+  t.after(() => { ledger.dispose(); rmSync(home, { recursive: true, force: true }) })
+  write('first')
+  await ledger.refresh()
+  const check = async (zh, en) => {
+    await ledger.refresh()
+    const panel = usageData(ledger, {}, 'zh-CN')
+    assert.equal(panel.clientShare.rows.at(-1)[1], zh)
+    for (const source of ['all', 'claude']) {
+      assert.ok(summaryText(ledger, {}, 'zh-CN', source).includes(zh))
+      const data = cardData({ ledger, scope: {}, locale: 'zh-CN', source, now: NOW })
+      if (source === 'claude') {
+        assert.ok(data.subtitle.endsWith(zh))
+        assert.ok(data.fallback.subtitle.endsWith(en))
+      } else {
+        assert.equal(data.clients.at(-1).notice, zh)
+        assert.equal(data.fallback.clients.at(-1).notice, en)
+      }
+    }
+  }
+  rmSync(join(dir, 'first.jsonl'))
+  await check('仅缓存', 'Cached')
+  write('second')
+  await check('含缓存', 'Incl. cached')
+  ledger.cacheLocked = true
+  assert.match(historyNote(ledger, 'zh-CN', 'all'), /占用/)
+  assert.match(historyNote(ledger, 'zh-CN', 'dsh'), /占用/)
+  assert.doesNotMatch(historyNote(ledger, 'zh-CN', 'claude'), /占用/)
+  ledger.cacheLocked = false
+  ledger.externalCacheLocked = true
+  assert.match(historyNote(ledger, 'zh-CN', 'all'), /占用/)
+  assert.match(historyNote(ledger, 'zh-CN', 'claude'), /占用/)
+  assert.doesNotMatch(historyNote(ledger, 'zh-CN', 'dsh'), /占用/)
+  ledger.externalCacheLocked = false
+  writeFileSync(join(dir, 'broken.jsonl'), '{truncated')
+  await check('部分异常', 'Partial')
+})
+
+test('a missing DSH root with no history cannot become a measured zero', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'usage-no-root-'))
+  const ledger = new UsageLedger({ home, now: () => NOW, externalSources: false })
+  t.after(() => { ledger.dispose(); rmSync(home, { recursive: true, force: true }) })
+  await ledger.refresh()
+  assert.equal(usageData(ledger, {}, 'zh-CN').all.total, '—')
+  const text = summaryText(ledger, {}, 'zh-CN')
+  assert.match(text, /读取失败/)
+  assert.doesNotMatch(text, /0 tokens/)
+  assert.equal(cardData({ ledger, scope: {}, locale: 'zh-CN', now: NOW }).rows[0].value, '—')
+})
+
+
+test('empty and failed aggregate data cannot become zero in a strip, export, panel or card', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'usage-empty-combined-'))
+  const dir = join(home, 'claude')
+  mkdirSync(dir)
+  mkdirSync(join(home, 'sessions'))
+  const ledger = new UsageLedger({ home, now: () => NOW, externalSources: { claude: { dir } } })
+  t.after(() => { ledger.dispose(); rmSync(home, { recursive: true, force: true }) })
+  const file = join(dir, 'chat.jsonl')
+  for (const [content, value] of [[null, '—'], ['{', '—'], [0, '0'], [20, '20']]) {
+    if (content !== null) writeFileSync(file, typeof content === 'string' ? content : JSON.stringify({
+      type: 'assistant', timestamp: NOW, message: { id: 'one', model: 'test', usage: { input_tokens: content } },
+    }))
+    await ledger.refresh({ retryFailed: true })
+    const panel = usageData(ledger, {}, 'zh-CN')
+    assert.equal(panel.all.total, value)
+    assert.equal(panel.today.total, value)
+    assert.ok(stripData(ledger, {}, 'zh-CN', NOW).text.includes('今日 ' + value))
+    const text = summaryText(ledger, {}, 'zh-CN')
+    if (value === '—') assert.doesNotMatch(text, /0 tokens/)
+    else assert.ok(text.includes(value + ' tokens'))
+    assert.equal(cardData({ ledger, scope: {}, locale: 'zh-CN', now: NOW }).rows[0].value, value)
+  }
+})
+
+test('a DSH provider named claude cannot merge into the Claude Code model row', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'model-clients-'))
+  const dsh = join(home, 'sessions', 'proj', 'session-same')
+  const dir = join(home, 'claude')
+  mkdirSync(dsh, { recursive: true })
+  mkdirSync(dir)
+  writeFileSync(join(dsh, 'session.v4.jsonl'), [
+    { type: 'session', version: 4, id: 'session-same', createdAt: NOW },
+    { type: 'assistant/message', seq: 1, time: NOW, data: {
+      turn: 1, step: 1, usage: { inputTokens: 200 }, message: { source: { provider: 'claude', model: 'same' } },
+    } },
+  ].map(item => JSON.stringify(item)).join('\n') + '\n')
+  writeFileSync(join(dir, 'one.jsonl'), JSON.stringify({
+    timestamp: NOW, type: 'assistant', message: { id: 'one', model: 'same', usage: { input_tokens: 150 } },
+  }))
+  const create = () => new UsageLedger({ home, now: () => NOW, externalSources: { claude: { dir } } })
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  for (let i = 0; i < 2; i++) {
+    const ledger = create()
+    try {
+      await ledger.refresh()
+      assert.deepEqual(usageData(ledger, {}, 'zh-CN').modelRows, [
+        ['same', 'DSH claude', '200'], ['same', 'Claude', '150'],
+      ])
+      const card = cardData({ ledger, locale: 'zh-CN', now: NOW })
+      assert.deepEqual(card.models.map(m => m.source), ['DSH · claude', 'Claude'])
+      assert.match(summaryText(ledger, {}, 'en-US'), /- same: 200 · DSH\n- same: 150 · Claude/)
+      assert.equal(ledger.todayModels(6, 'claude').length, 1)
+      ledger.setExternalSources({ claude: false })
+      assert.equal(ledger.todayModels()[0][2], 200)
+    } finally {
+      ledger.dispose()
+    }
   }
 })

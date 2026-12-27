@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Render the dsh-go token usage card to a PNG.
-
-Usage: python3 render.py <input.json> <output.png>
-
-The JSON is built by lib/render.js. Kept dependency-light: Pillow only, and it
-falls back to whatever CJK font the host has; when no CJK font is available the
-card is drawn with the English label set the host sends (`fallback`) instead of
-silently filling every label with tofu boxes.
-"""
+"""Draw a usage card with Pillow. Use the supplied English labels if no CJK font is available."""
 import json
 import os
 import sys
@@ -101,12 +93,19 @@ if CJK_OK and not supports_cjk(BOLD_PATH):
 
 def font(size, bold=False):
     path = BOLD_PATH if bold else REGULAR_PATH
-    if path is None:
-        return ImageFont.load_default()
+    if path:
+        try:
+            return ImageFont.truetype(path, size)
+        except (ImportError, OSError):
+            pass
     try:
-        return ImageFont.truetype(path, size)
-    except OSError:
-        return ImageFont.load_default()
+        fallback = ImageFont.load_default(size=size)
+    except (TypeError, ImportError, OSError):
+        fallback = ImageFont.load_default()
+    if not hasattr(fallback, "size"):
+        # Pillow before 10.1 or without FreeType has an 11px Latin-1 bitmap.
+        fallback.card_scale = max(1, round(size / 11))
+    return fallback
 
 
 def tint(hex_color, amount=0.10):
@@ -116,7 +115,24 @@ def tint(hex_color, amount=0.10):
     return tuple(round(bg[i] * (1 - amount) + rgb[i] * amount) for i in range(3))
 
 
+def bitmap_text(text):
+    return text.replace("…", "...").replace("—", "-").encode("latin-1", "replace").decode("latin-1")
+
+
+def label(draw, xy, text, font, fill):
+    scale = getattr(font, "card_scale", 0)
+    if not scale:
+        draw.text(xy, text, font=font, fill=fill)
+    elif text:
+        mask = font.getmask(bitmap_text(text), "L")
+        width, height = mask.size
+        raster = Image.frombytes("L", (width, height), bytes(mask))
+        draw.bitmap(xy, raster.resize((width * scale, height * scale)), fill=fill)
+
+
 def safe_text_length(draw, text, fnt):
+    if hasattr(fnt, 'card_scale'):
+        return fnt.getmask(bitmap_text(text)).size[0] * fnt.card_scale
     try:
         return draw.textlength(text, font=fnt)
     except Exception:
@@ -131,6 +147,8 @@ def fit(draw, text, fnt, max_width):
     if safe_text_length(draw, text, fnt) <= max_width:
         return text
     ellipsis = "…"
+    if safe_text_length(draw, ellipsis, fnt) > max_width:
+        return ""
     while text and safe_text_length(draw, text + ellipsis, fnt) > max_width:
         text = text[:-1]
     return f"{text}{ellipsis}" if text else ellipsis
@@ -145,7 +163,7 @@ def apply_fallback(data, fallback):
     if fallback is None:
         return data
     out = dict(data)
-    for key in ("title", "clientsTitle", "modelsTitle", "modelCol", "sourceCol", "tokensCol", "footer"):
+    for key in ("title", "subtitle", "clientsTitle", "modelsTitle", "modelCol", "sourceCol", "tokensCol", "footer"):
         value = fallback.get(key)
         if isinstance(value, str) and value:
             out[key] = value
@@ -165,7 +183,7 @@ def apply_fallback(data, fallback):
     fallback_clients = fallback.get("clients") if isinstance(fallback.get("clients"), list) else []
     for index, client in enumerate(clients):
         if index < len(fallback_clients) and isinstance(fallback_clients[index], dict):
-            for key in ("name", "status"):
+            for key in ("name", "status", "notice"):
                 value = fallback_clients[index].get(key)
                 if isinstance(value, str) and value:
                     client[key] = value
@@ -217,26 +235,30 @@ def render(data, output):
     x = MARGIN
     right = WIDTH - MARGIN
 
-    draw.text((x, 42), fit(draw, data.get("title", ""), title_font, right - x), font=title_font, fill=INK)
-    draw.text((x, 94), data.get("subtitle", ""), font=subtitle_font, fill=MUTED)
+    label(draw, (x, 42), fit(draw, data.get("title", ""), title_font, right - x), font=title_font, fill=INK)
+    label(draw, (x, 94), fit(draw, data.get("subtitle", ""), subtitle_font, right - x), font=subtitle_font, fill=MUTED)
 
     y = 150
     for row in rows:
         color = row.get("color", "#3D6FD6")
         draw.rounded_rectangle((x, y, right, y + ROW_HEIGHT), radius=RADIUS, fill=tint(color))
         pad = 24
-        draw.text((x + pad, y + 16), row.get("label", ""), font=label_font, fill=color)
+        label(draw, (x + pad, y + 16), row.get("label", ""), font=label_font, fill=color)
         value = row.get("value", "—")
-        draw.text((x + pad, y + 42), value, font=value_font, fill=color)
+        label(draw, (x + pad, y + 42), value, font=value_font, fill=color)
         unit = row.get("unit", "")
         if unit:
-            draw.text((x + pad + safe_text_length(draw, value, value_font) + 8, y + 62), unit, font=unit_font, fill=MUTED)
+            label(draw, (x + pad + safe_text_length(draw, value, value_font) + 8, y + 62), unit, font=unit_font, fill=MUTED)
         meta = row.get("meta", "")
         if meta:
-            draw.text((right - pad - safe_text_length(draw, meta, meta_font), y + 20), meta, font=meta_font, fill=MUTED)
+            available = right - x - pad * 2 - safe_text_length(draw, row.get("label", ""), label_font) - 16
+            meta = fit(draw, meta, meta_font, available)
+            label(draw, (right - pad - safe_text_length(draw, meta, meta_font), y + 20), meta, font=meta_font, fill=MUTED)
         extra = row.get("extra", "")
         if extra:
-            draw.text((right - pad - safe_text_length(draw, extra, extra_font), y + 62), extra, font=extra_font, fill=MUTED)
+            available = right - x - pad * 2 - safe_text_length(draw, value, value_font) - safe_text_length(draw, unit, unit_font) - 24
+            extra = fit(draw, extra, extra_font, available)
+            label(draw, (right - pad - safe_text_length(draw, extra, extra_font), y + 62), extra, font=extra_font, fill=MUTED)
         y += ROW_HEIGHT + ROW_GAP
 
     if clients:
@@ -245,31 +267,34 @@ def render(data, output):
         card_bottom = y + clients_height
         draw.rounded_rectangle((x, card_top, right, card_bottom), radius=RADIUS, fill=MODELS_BG)
         pad = 24
-        draw.text((x + pad, y + 18), data.get("clientsTitle", ""), font=section_font, fill=INK)
+        label(draw, (x + pad, y + 18), data.get("clientsTitle", ""), font=section_font, fill=INK)
         row_y = y + 62
         bar_left = x + pad
         bar_right = right - pad
         bar_width = bar_right - bar_left
         for client in clients:
-            name = fit(draw, client.get("name", ""), model_font, 220)
-            draw.text((bar_left, row_y), name, font=model_font, fill=INK)
             pct = str(client.get("percent", "—"))
             val = str(client.get("value", "—"))
-            right_label = f"{pct} · {val}" if pct != "—" else f"{client.get('status', '—')} · {val}"
+            right_label = f"{pct} · {val}" if pct != "—" else client.get("status", "—")
             right_w = safe_text_length(draw, right_label, model_meta_font)
-            draw.text((bar_right - right_w, row_y + 3), right_label, font=model_meta_font, fill=MUTED)
-            bar_y = row_y + 32
-            draw.rounded_rectangle((bar_left, bar_y, bar_right, bar_y + 10), radius=5, fill=BAR_BG)
+            name = client.get("name", "")
+            if pct != "—" and client.get("notice"):
+                name += " · " + client["notice"]
+            name = fit(draw, name, model_font, bar_width - right_w - 16)
+            label(draw, (bar_left, row_y), name, font=model_font, fill=INK)
+            label(draw, (bar_right - right_w, row_y + 3), right_label, font=model_meta_font, fill=MUTED)
+            bar_y = row_y + 37
+            draw.rounded_rectangle((bar_left, bar_y, bar_right - 1, bar_y + 7), radius=4, fill=BAR_BG)
             ratio = client.get("ratio", 0)
             try:
                 ratio = max(0.0, min(1.0, float(ratio)))
             except Exception:
                 ratio = 0.0
             if ratio > 0:
-                fill_w = max(10, int(round(bar_width * ratio)))
+                fill_w = max(1, round(bar_width * ratio))
                 draw.rounded_rectangle(
-                    (bar_left, bar_y, bar_left + fill_w, bar_y + 10),
-                    radius=5,
+                    (bar_left, bar_y, bar_left + fill_w - 1, bar_y + 7),
+                    radius=min(4, fill_w // 2),
                     fill=client.get("color", "#3D6FD6"),
                 )
             row_y += 54
@@ -281,32 +306,32 @@ def render(data, output):
         card_bottom = y + models_height
         draw.rounded_rectangle((x, card_top, right, card_bottom), radius=RADIUS, fill=MODELS_BG)
         pad = 24
-        draw.text((x + pad, y + 18), data.get("modelsTitle", ""), font=section_font, fill=INK)
+        label(draw, (x + pad, y + 18), data.get("modelsTitle", ""), font=section_font, fill=INK)
         header_y = y + 54
         col_source = x + pad + 300
-        draw.text((x + pad, header_y), data.get("modelCol", ""), font=head_font, fill=MUTED)
-        draw.text((col_source, header_y), data.get("sourceCol", ""), font=head_font, fill=MUTED)
+        label(draw, (x + pad, header_y), data.get("modelCol", ""), font=head_font, fill=MUTED)
+        label(draw, (col_source, header_y), data.get("sourceCol", ""), font=head_font, fill=MUTED)
         tokens_head = data.get("tokensCol", "")
-        draw.text((right - pad - safe_text_length(draw, tokens_head, head_font), header_y), tokens_head, font=head_font, fill=MUTED)
+        label(draw, (right - pad - safe_text_length(draw, tokens_head, head_font), header_y), tokens_head, font=head_font, fill=MUTED)
         row_y = header_y + 24
         for index, model in enumerate(models):
             if index > 0:
                 draw.line((x + pad, row_y - 2, right - pad, row_y - 2), fill=DIVIDER, width=1)
             name = fit(draw, model.get("name", ""), model_font, col_source - (x + pad) - 16)
-            draw.text((x + pad, row_y + 10), name, font=model_font, fill=INK)
+            label(draw, (x + pad, row_y + 10), name, font=model_font, fill=INK)
             value = model.get("value", "")
             value_x = right - pad - safe_text_length(draw, value, model_font)
             source = model.get("source", "")
             if source:
                 source_width = value_x - col_source - 12
-                draw.text((col_source, row_y + 13), fit(draw, source, model_meta_font, source_width), font=model_meta_font, fill=MUTED)
-            draw.text((value_x, row_y + 10), value, font=model_font, fill=INK)
+                label(draw, (col_source, row_y + 13), fit(draw, source, model_meta_font, source_width), font=model_meta_font, fill=MUTED)
+            label(draw, (value_x, row_y + 10), value, font=model_font, fill=INK)
             row_y += 46
 
-    footer = data.get("footer", "")
+    footer = fit(draw, data.get("footer", ""), footer_font, right - x)
     if footer:
         footer_width = safe_text_length(draw, footer, footer_font)
-        draw.text(((WIDTH - footer_width) / 2, height - 34), footer, font=footer_font, fill=MUTED)
+        label(draw, ((WIDTH - footer_width) / 2, height - 34), footer, font=footer_font, fill=MUTED)
 
     image.save(output, "PNG", optimize=True)
     return {"width": image.width, "height": image.height, "cjk": CJK_OK, "title": data.get("title", "")}

@@ -1,6 +1,3 @@
-// 2026-11-28 第 1 轮修复的回归测试：统计口径（跨日归桶、同槽重结算、部分缓存命中率、
-// 溢出）、跨实例并发保存、缓存目录/硬链接边界、跳过原因的可见性。
-// 每条都对应审查报告里的一条发现；旧实现在这些断言下会失败（见每条的注释）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -45,9 +42,7 @@ function makeHome() {
 }
 const tokens = (ledger) => totalTokens(ledger.allTime())
 
-// ── P1-7：同额跨日重结算要迁移到重结算那一天 ────────────────────────────────
-
-test('P1-7: an identical settlement on a later day moves the call to that day', async () => {
+test('an identical settlement on a later day moves the call to that day', async () => {
   const h = makeHome()
   try {
     const yesterday = NOW - DAY
@@ -69,7 +64,7 @@ test('P1-7: an identical settlement on a later day moves the call to that day', 
   }
 })
 
-test('P1-7: a later different amount still debits the migrated day (no negative buckets)', async () => {
+test('a later different amount still debits the migrated day (no negative buckets)', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([
@@ -90,9 +85,7 @@ test('P1-7: a later different amount still debits the migrated day (no negative 
   }
 })
 
-// ── P1-6：同槽实时重结算不能把已入日志的旧值再加一遍 ────────────────────────
-
-test('P1-6: a live re-settlement replaces the slot already in the log', async () => {
+test('a live re-settlement replaces the slot already in the log', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)])) // turn 1 step 1, 115 tokens
@@ -113,7 +106,7 @@ test('P1-6: a live re-settlement replaces the slot already in the log', async ()
   }
 })
 
-test('P1-6: a live zero settlement clears the logged slot until the log catches up', async () => {
+test('a live zero settlement clears the logged slot until the log catches up', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -132,7 +125,7 @@ test('P1-6: a live zero settlement clears the logged slot until the log catches 
   }
 })
 
-test('P1-6: a saved live slot still replaces its log slot after a restart', async () => {
+test('a saved live slot still replaces its log slot after a restart', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -153,7 +146,7 @@ test('P1-6: a saved live slot still replaces its log slot after a restart', asyn
   }
 })
 
-test('P1-6: a retry closes the slot, so the next settlement is an extra call', async () => {
+test('a retry closes the slot, so the next settlement is an extra call', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -182,9 +175,7 @@ test('P1-6: a retry closes the slot, so the next settlement is an extra call', a
   }
 })
 
-// ── P1-3：两个实例交错保存时不能互相覆盖 ────────────────────────────────────
-
-test('P1-3: two instances sharing one home both keep their bookings', async () => {
+test('two instances sharing one home both keep their bookings', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -207,7 +198,7 @@ test('P1-3: two instances sharing one home both keep their bookings', async () =
   }
 })
 
-test('P1-3: the same session written by two instances keeps both log positions', async () => {
+test('the same session written by two instances keeps both log positions', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -228,7 +219,7 @@ test('P1-3: the same session written by two instances keeps both log positions',
   }
 })
 
-test('P1-3: a lock held by another process is waited for, a stale one is stolen', { skip: !POSIX && 'posix lock semantics' }, async () => {
+test('a lock held by another process is waited for, a stale one is stolen', { skip: !POSIX && 'posix lock semantics' }, async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -271,9 +262,7 @@ test('P1-3: a lock held by another process is waited for, a stale one is stolen'
   }
 })
 
-// ── P1-4：cache 目录在创建前就要确认没越界 ──────────────────────────────────
-
-test('P1-4: a symlinked cache parent never gets the plugin directory created outside', () => {
+test('a symlinked cache parent never gets the plugin directory created outside', () => {
   const h = makeHome()
   const outside = mkdtempSync(join(tmpdir(), 'fix1-outside-'))
   try {
@@ -292,9 +281,7 @@ test('P1-4: a symlinked cache parent never gets the plugin directory created out
   }
 })
 
-// ── P1-5：硬链接的缓存不能改掉别人的文件权限 ────────────────────────────────
-
-test('P1-5: loading a hard-linked cache never chmods the linked file', { skip: !POSIX && 'posix modes only' }, () => {
+test('loading a hard-linked cache never chmods the linked file', { skip: !POSIX && 'posix modes only' }, () => {
   const h = makeHome()
   try {
     const target = join(h.root, 'other-index.json')
@@ -312,9 +299,7 @@ test('P1-5: loading a hard-linked cache never chmods the linked file', { skip: !
   }
 })
 
-// ── P2-2：被跳过的日志要一直可见 ────────────────────────────────────────────
-
-test('P2-2: empty and oversized log warnings survive warm scans', async () => {
+test('empty and oversized log warnings survive warm scans', async () => {
   const h = makeHome()
   try {
     const emptyDir = join(h.root, 'sessions', 'proj', 'session-empty')
@@ -347,9 +332,7 @@ test('P2-2: empty and oversized log warnings survive warm scans', async () => {
   }
 })
 
-// ── P2-3：荒谬的计数不能把账本写成 null ─────────────────────────────────────
-
-test('P2-3: absurd counters are refused instead of overflowing the cache', async () => {
+test('absurd counters are refused instead of overflowing the cache', async () => {
   const h = makeHome()
   try {
     const huge = JSON.stringify({
@@ -379,9 +362,7 @@ test('P2-3: absurd counters are refused instead of overflowing the cache', async
   }
 })
 
-// ── P2-1：部分上报时命中率只用上报的那部分算 ────────────────────────────────
-
-test('P2-1: a partially reported cache hit rate uses only the reporting calls', async () => {
+test('a partially reported cache hit rate uses only the reporting calls', async () => {
   const h = makeHome()
   try {
     // 第 1 笔上报缓存（cached 100, 未缓存输入 0，命中率 100%）；第 2 笔是只报输入的中转。

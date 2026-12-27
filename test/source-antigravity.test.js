@@ -1,7 +1,7 @@
 // Unit tests for the Antigravity CLI SQLite + Protobuf source adapter (synthetic fixtures).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,7 +13,9 @@ import {
   resolveAntigravityDir,
   resolveAntigravityModelName,
 } from '../lib/sources/antigravity.js'
+import { UsageLedger } from '../lib/ledger.js'
 import { cacheHitRate, dayKey, totalTokens } from '../lib/tally.js'
+import { restoreExternalRecord } from '../lib/sources/common.js'
 
 const SQLITE_OK = await hasBuiltinSqlite()
 const DAY1 = new Date(2026, 11, 19, 23, 50, 0).getTime()
@@ -303,4 +305,195 @@ test('antigravity db: corrupt blobs, non-SQLite files, missing dir, and env reso
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('protobuf rejects invalid wire fields, respects the last valid singular value', () => {
+  assert.throws(() => parseProtobuf(Buffer.from([8, ...Array(9).fill(128), 2])), /varint too long/)
+  assert.throws(() => parseProtobuf(Buffer.concat([encodeVarint(1n << 32n), Buffer.from([1])])), /field number/)
+  assert.equal(parseModelUsageStats(Buffer.concat([fieldVarint(2, 1), fieldVarint(2, 9)])).input, 9)
+  for (const field of [2, 3, 4, 5, 9, 10]) {
+    const wrong = Buffer.concat([fieldVarint(1, 1535), fieldBytes(field, 'not a count')])
+    assert.equal(parseModelUsageStats(wrong).rejected, true)
+  }
+})
+
+const sqliteTest = (title, run) => test(title, { skip: !SQLITE_OK && 'no node:sqlite' }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'usage-db-'))
+  const file = join(root, '会话 #50%.db')
+  const mus = { input: 675, output: 5, responseId: 'long'.repeat(75) }
+  const writer = await createSyntheticDb(file, {
+    cascadeId: 'conversation', createdAtMs: DAY1, walMode: true, entries: [{ mus, stepTimeMs: DAY1 }],
+  })
+  t.after(() => {
+    try { writer.close() } catch {}
+    rmSync(root, { recursive: true, force: true })
+  })
+  await run(t, { file, root, mus, writer })
+})
+
+sqliteTest('one WAL snapshot covers steps and generation data during an active write', async (t, { file, writer }) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { prepare } = DatabaseSync.prototype
+  const next = { input: 80, responseId: 'second' }
+  const gen = writer.prepare('INSERT INTO gen_metadata(idx, data) VALUES (1, ?)')
+  const step = writer.prepare('INSERT INTO steps(idx, metadata) VALUES (1, ?)')
+  let inserted = false
+  t.mock.method(DatabaseSync.prototype, 'prepare', function(sql, ...args) {
+    if (sql.includes('FROM gen_metadata') && !inserted) {
+      inserted = true
+      writer.exec('BEGIN')
+      step.run(encodeStepMetadata({ timestampMs: DAY2, mus: next }))
+      gen.run(encodeGenMetadataBlob({ mus: next }))
+      writer.exec('COMMIT')
+    }
+    return prepare.call(this, sql, ...args)
+  })
+  assert.equal(totalTokens((await parseAntigravityDb(file)).record.totals), 680)
+  assert.ok(inserted)
+  const { record } = await parseAntigravityDb(file)
+  assert.equal(totalTokens(record.days[dayKey(DAY1)]), 680)
+  assert.equal(totalTokens(record.days[dayKey(DAY2)]), 80)
+})
+
+sqliteTest('a closed WAL database stays sidecar-free and IDs survive a cache round trip', async (t, { file, writer, root, mus }) => {
+  writer.close()
+  const before = readdirSync(root)
+  assert.equal(before.length, 1)
+  const { record } = await parseAntigravityDb(file)
+  assert.deepEqual(readdirSync(root), before)
+  const restored = restoreExternalRecord('antigravity', { ...record, responseIds: [mus.responseId] })
+  assert.equal(restored.responseIds.length, 1)
+  assert.ok(restored.responseIds[0].length <= 256)
+  assert.deepEqual(restored.responseIds, record.responseIds)
+  const second = await parseAntigravityDb(file, { skipResponseIds: new Set(restored.responseIds) })
+  assert.equal(second.record.totals.calls, 0)
+  assert.deepEqual(second.record.skippedResponseIds, record.responseIds)
+})
+
+sqliteTest('multiple names for one live DB track the same WAL and one file', async (t, { file, root }) => {
+  symlinkSync(file, join(root, 'alias.db'))
+  const found = await discoverAntigravityDbs(root)
+  assert.equal(found.files.length, 1)
+  assert.equal(found.files[0].file, file)
+  assert.ok(found.files[0].walSize > 0)
+})
+
+sqliteTest('a late completion timestamp takes priority over an earlier step created_at', async (t, { file, writer, mus }) => {
+  const start = Buffer.concat([fieldBytes(1, encodeTimestamp(DAY1)), fieldBytes(9, encodeModelUsageStats(mus))])
+  writer.prepare('UPDATE steps SET metadata = ? WHERE idx = 0').run(start)
+  writer.prepare('INSERT INTO steps(idx, metadata) VALUES (1, ?)').run(encodeStepMetadata({ timestampMs: DAY2, mus }))
+  const { record } = await parseAntigravityDb(file)
+  assert.equal(totalTokens(record.days[dayKey(DAY2)]), 680)
+  assert.equal(record.days[dayKey(DAY1)], undefined)
+})
+
+for (const table of ['steps', 'gen_metadata']) {
+  sqliteTest('cancelling a large ' + table + ' read releases the database', async (t, { file, writer }) => {
+    const col = table === 'steps' ? 'metadata' : 'data'
+    writer.exec('WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 2048) ' +
+      'INSERT INTO ' + table + '(idx,' + col + ') SELECT i, zeroblob(0) FROM n')
+    const controller = new AbortController()
+    const request = parseAntigravityDb(file, { signal: controller.signal })
+    setImmediate(() => controller.abort())
+    await assert.rejects(request, { name: 'AbortError' })
+    const checkpoint = writer.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()
+    assert.equal(checkpoint.busy, 0)
+    assert.equal(totalTokens((await parseAntigravityDb(file)).record.totals), 680)
+  })
+}
+
+function databaseLedger(t, root, dir = root) {
+  const home = join(root, 'home')
+  mkdirSync(join(home, 'sessions'), { recursive: true })
+  const ledger = new UsageLedger({ home, externalSources: { antigravity: { dir } } })
+  t.after(() => ledger.dispose())
+  return ledger
+}
+
+sqliteTest('a detached WAL retains the last good snapshot and retries on SHM arrival', async (t, { file, writer, root }) => {
+  const dir = join(root, 'snapshot')
+  mkdirSync(dir)
+  const copy = join(dir, 'backup.db')
+  writer.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  copyFileSync(file, copy)
+  const ledger = databaseLedger(t, root, dir)
+  await ledger.refresh()
+  assert.equal(totalTokens(ledger.allTime()), 680)
+  writer.prepare('INSERT INTO gen_metadata(idx, data) VALUES (1, ?)').run(
+    encodeGenMetadataBlob({ mus: { responseId: 'next', input: 20 } }))
+  copyFileSync(file + '-wal', copy + '-wal')
+  await ledger.refresh()
+  assert.equal(ledger.sourceState('antigravity').scanErrors, 1)
+  assert.equal(totalTokens(ledger.allTime()), 680)
+  assert.deepEqual((await ledger.recount('antigravity')).unavailable, [copy])
+  assert.equal(existsSync(copy + '-shm'), false)
+  copyFileSync(file + '-shm', copy + '-shm')
+  await ledger.refresh()
+  assert.equal(ledger.sourceState('antigravity').scanErrors, 0)
+  assert.equal(totalTokens(ledger.allTime()), 700)
+  ledger.dispose()
+})
+
+sqliteTest('empty WAL or lone shared index does not cause read-only scans to create the other file', async (t, { file, writer, root }) => {
+  writer.close()
+  for (const suffix of ['-wal', '-shm']) {
+    writeFileSync(file + suffix, Buffer.alloc(0))
+    const before = readdirSync(root)
+    const { record } = await parseAntigravityDb(file)
+    assert.equal(totalTokens(record.totals), 680)
+    assert.deepEqual(readdirSync(root), before)
+    rmSync(file + suffix)
+  }
+})
+
+sqliteTest('a new WAL during an immutable scan invalidates the old checkpoint', async (t, { file, writer }) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  writer.close()
+  const { prepare } = DatabaseSync.prototype
+  let inserted = false
+  t.mock.method(DatabaseSync.prototype, 'prepare', function(sql, ...args) {
+    if (!inserted && sql.includes('FROM gen_metadata')) {
+      inserted = true
+      writeFileSync(file + '-wal', Buffer.alloc(32))
+    }
+    return prepare.call(this, sql, ...args)
+  })
+  await assert.rejects(parseAntigravityDb(file), { code: 'WAL_PENDING' })
+  assert.ok(inserted)
+})
+
+sqliteTest('null, empty, invalid and missing usage data cannot overwrite a good conversation', async (t, { file, writer, root, mus }) => {
+  const ledger = databaseLedger(t, root)
+  await ledger.refresh()
+  for (const change of [
+    'UPDATE gen_metadata SET data=NULL',
+    'UPDATE gen_metadata SET data=zeroblob(0)',
+    "UPDATE gen_metadata SET data='invalid'",
+    "DROP TABLE trajectory_meta; UPDATE gen_metadata SET data=x'0a01ff'",
+    'DROP TABLE gen_metadata',
+  ]) {
+    writer.exec(change)
+    await ledger.refresh()
+    assert.equal(totalTokens(ledger.allTime()), 680, change)
+    assert.equal(ledger.sourceState('antigravity').scanErrors, 1, change)
+    assert.deepEqual((await ledger.recount('antigravity')).unavailable, [file])
+  }
+  writer.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)')
+  writer.prepare('INSERT INTO gen_metadata VALUES (0, ?)').run(encodeGenMetadataBlob({ mus: { ...mus, output: 25 } }))
+  await ledger.refresh()
+  assert.equal(ledger.sourceState('antigravity').scanErrors, 0)
+  assert.equal(totalTokens(ledger.allTime()), 700)
+  ledger.dispose()
+})
+
+sqliteTest('alternate metadata columns and a bad leading timestamp blob keep the correct day', async (t, { file, writer }) => {
+  writer.exec("DROP TABLE steps; DROP TABLE trajectory_meta; CREATE TABLE trajectory_meta (trajectory_id TEXT); " +
+    "INSERT INTO trajectory_meta VALUES('fallback'); DELETE FROM trajectory_metadata_blob; " +
+    "INSERT INTO trajectory_metadata_blob VALUES ('bad', x'ff')")
+  writer.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run('ok', fieldBytes(2, encodeTimestamp(DAY2)))
+  const { record } = await parseAntigravityDb(file, { fallbackTime: DAY1 })
+  assert.equal(record.id, 'fallback')
+  assert.equal(totalTokens(record.days[dayKey(DAY2)]), 680)
+  writer.exec('ALTER TABLE trajectory_meta RENAME COLUMN trajectory_id TO cascade_id')
+  assert.equal((await parseAntigravityDb(file)).record.id, 'fallback')
 })

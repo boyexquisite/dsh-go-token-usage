@@ -250,3 +250,33 @@ test('a warm poll spends one readdir per project, not one per session', async ()
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('Verify and manual refresh see new generations despite a stale directory stamp', async t => {
+  const id = 'session-coarse'
+  const { home, dirs } = makeHome([id])
+  const dir = dirs.get(id)
+  const ledger = new UsageLedger({ home, now: Date.now, saveDebounceMs: 60_000 })
+  t.after(() => { ledger.dispose(); rmSync(home, { recursive: true, force: true }) })
+  writeFileSync(log(dir, 5), [header(id), call(1, 1), call(2, 2), ''].join('\n'))
+  utimesSync(dir, AGED, AGED)
+  await ledger.refresh()
+  const stale = ledger.dirNames.get(dir)
+  stale.names = ['session.v4.jsonl']
+  const counted = await ledger.recount('dsh')
+  assert.equal(totalTokens(counted.totals), 230)
+  assert.deepEqual(stale.names, ['session.v4.jsonl'], 'an independent recount cannot prime the scan cache')
+  await ledger.refresh({ retryFailed: true })
+  assert.deepEqual(ledger.dirNames.get(dir).names.sort(), ['session.v4.jsonl', 'session.v5.jsonl'])
+  assert.equal(tokens(ledger), 230)
+})
+
+test('unsafe generation numbers cannot crowd out a valid session log', async t => {
+  const id = 'session-generations'
+  const { home, dirs } = makeHome([id])
+  const ledger = new UsageLedger({ home, now: Date.now })
+  t.after(() => { ledger.dispose(); rmSync(home, { recursive: true, force: true }) })
+  for (let i = 0; i < 24; i++) writeFileSync(log(dirs.get(id), '9007199254740992' + i), header(id))
+  await ledger.refresh()
+  assert.equal(tokens(ledger), 115)
+  assert.equal(totalTokens((await ledger.recount()).totals), 115)
+})

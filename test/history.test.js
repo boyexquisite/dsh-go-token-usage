@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import zlib from 'node:zlib'
 import { UsageLedger } from '../lib/ledger.js'
 import { totalTokens } from '../lib/tally.js'
-import { historyNote, usageData, verifyLine } from '../lib/view.js'
+import { historyNote, summaryText, usageData, verifyLine } from '../lib/view.js'
 
 const NOW = new Date(2026, 10, 12, 12, 0, 0).getTime()
 const header = (id = 'session-aaa') => JSON.stringify({ type: 'session', version: 4, id, createdAt: NOW, cwd: '/p' })
@@ -104,8 +104,7 @@ test('an identical re-settlement in the log releases its provisional live entry'
     await ledger.refresh()
     const u = { input: 10, cached: 100, cacheWrite: 0, output: 5, reasoning: 0, calls: 1 }
     ledger.noteLive('session-aaa', 2, NOW, u, 'm1', 1, 'p', 1)
-    // 2026-11-28 审查 P1-6：这是对日志里同一槽位的重结算，引擎按「替换」投影，
-    // 所以面板在日志追平前也只算一次（旧断言 230 把旧值和新值加在了一起）。
+    // 日志追平之前，实时重结算也只保留一次调用。
     assert.equal(tokens(ledger), 115)
     writeFileSync(h.zstd, frame([header(), call(1, 1, 1), call(2, 1, 1)])) // identical settlement, seq 2
     await ledger.refresh()
@@ -187,6 +186,9 @@ test('unknown cache coverage only affects the windows it covers', async () => {
     assert.equal(data.today.hit, '90.91%')
     assert.equal(data.all.hit, '90.91%')
     assert.equal(data.all.calls, '1/2')
+    assert.match(summaryText(ledger, {}, 'zh'), /旧缓存中有 1 次调用无法匹配输入量/)
+    assert.doesNotMatch(summaryText(ledger, {}, 'zh'), /缺少完整计数/)
+    assert.match(summaryText(ledger, {}, 'en'), /matching input totals for 1 call\./)
     ledger.dispose()
   } finally {
     rmSync(h.root, { recursive: true, force: true })
@@ -214,10 +216,7 @@ test('a seeded log with a lost header still skips its inherited prefix', async (
 })
 
 test('an inherited-prefix cut clears every aggregate field, not a hand-picked list', async () => {
-  // 隐式不变量：`#parse` 的 end-seed 分支按字段名逐个把父对话的账清掉。哪天给 record
-  // 加了新的聚合字段却忘了加进那份清单，父前缀就会漏进子对话的今日/命中率（2026-11-30
-  // 复审 P1 就是漏了 lastSlot / cachePrompt*）。这里不抄那份清单：拿一份「只有头部的
-  // 干净日志」解析出来的空 record 当基准，逐字段比，漏掉的字段自己会跳出来。
+  // 用空白会话作对照，新增聚合字段也必须在 end-seed 处清空。
   const cut = home()
   const blank = home()
   const identity = new Set(['id', 'origin', 'createdAt', 'isSeeded', 'inheritedCut', 'version',
@@ -364,7 +363,7 @@ test('a call-count-only mismatch still shows up in Verify', async () => {
 test('legacy denominators: infer complete days, exclude both sides of missing mixed days, rescan surviving logs', async t => {
   const h = home()
   t.after(() => rmSync(h.root, { recursive: true, force: true }))
-  const unknown = JSON.parse(call(2, 2, 1, 400, 0, 10))
+  const unknown = JSON.parse(call(2, 1, 2, 400, 0, 10))
   delete unknown.data.usage.cacheReadTokens
   writeFileSync(h.zstd, frame([header(), call(1, 1, 1, 20, 80), JSON.stringify(unknown)]))
   const options = { home:h.root, now:() => NOW }
@@ -374,6 +373,7 @@ test('legacy denominators: infer complete days, exclude both sides of missing mi
   const index = join(h.root, 'cache', 'dsh-go-token-usage', 'index.json')
   const cache = JSON.parse(readFileSync(index, 'utf8'))
   const mixed = cache.files[h.zstd]
+  delete mixed.checksum
   delete mixed.cachePrompt
   delete mixed.cachePromptTurns
   const day = Object.keys(mixed.days)[0]
@@ -396,4 +396,51 @@ test('legacy denominators: infer complete days, exclude both sides of missing mi
   assert.equal(ledger.allTime().cached, 200)
   assert.equal(ledger.allCacheCoverage().excludedReads, 80)
   assert.equal(ledger.allCacheCoverage().prompt, 200)
+})
+
+test('a complete turn breakdown can supply a missing daily denominator and vice versa', async t => {
+  const first = { ...JSON.parse(call(1, 1, 1, 20, 80)), time: NOW - 86400000 }
+  const second = JSON.parse(call(2, 2, 1, 400, 0))
+  delete second.data.usage.cacheReadTokens
+  for (const kind of ['day', 'turn', 'no turns', 'different counts', 'different tokens', 'multiple gaps']) {
+    const h = home()
+    t.after(() => rmSync(h.root, { recursive: true, force: true }))
+    const mixedTurn = kind === 'turn'
+    const a = { ...first, time: mixedTurn ? first.time : NOW }
+    const b = mixedTurn ? { ...second, data: { ...second.data, turn: 1, step: 2 } } : second
+    writeFileSync(h.zstd, frame([header(), JSON.stringify(a), JSON.stringify(b)]))
+    const open = () => new UsageLedger({ home: h.root, now: () => NOW })
+    const initial = open()
+    await initial.refresh()
+    initial.dispose()
+    unlinkSync(h.zstd)
+    const index = join(h.root, 'cache', 'dsh-go-token-usage', 'index.json')
+    const data = JSON.parse(readFileSync(index))
+    const record = data.files[h.zstd]
+    for (const key of ['checksum', 'coverageStamp', 'cachePrompt', 'cachePromptTurns', 'lastSlot']) delete record[key]
+    if (kind === 'no turns') record.turns = {}
+    if (kind === 'different counts') record.cacheTurns[2] = 1
+    if (kind === 'different tokens') record.turns[2].input++
+    if (kind === 'multiple gaps') {
+      const bucket = Object.values(record.days)[0]
+      record.days['2024-01-01'] = bucket
+      record.cacheDays['2024-01-01'] = 1
+      record.turns[3] = record.turns[1]
+      record.turns[4] = record.turns[2]
+      record.cacheTurns[3] = 1
+    }
+    writeFileSync(index, JSON.stringify(data))
+    const recovered = kind === 'day' || mixedTurn
+    for (let pass = 0; pass < 2; pass++) {
+      const current = open()
+      t.after(() => current.dispose())
+      await current.refresh()
+      const coverage = current.allCacheCoverage()
+      assert.equal(coverage.prompt, recovered ? 100 : 0, kind)
+      assert.equal(coverage.withCounters, recovered ? 1 : 0, kind)
+      assert.equal(usageData(current, {}).all.hit, recovered ? '80%' : '—', kind)
+      if (recovered) assert.equal(current.turnCacheCoverage('session-aaa', 1).prompt, 100)
+      current.dispose()
+    }
+  }
 })

@@ -1,11 +1,8 @@
-// release.mjs safety checks: every rejection happens BEFORE the version bump,
-// so the repository (and the remote) must be byte-for-byte unchanged afterwards.
-// All repositories here are throwaway ones under the OS temp directory; nothing
-// touches the real origin.
+// All release checks use temporary repositories and local bare remotes.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -103,7 +100,7 @@ test('rejects invalid version arguments without changing anything', () => {
   const ctx = setup()
   try {
     const before = snapshot(ctx)
-    for (const bad of ['01.2.3', 'v1.2.3', '1.2', '1.2.3.4', '0.1']) {
+    for (const bad of ['01.2.3', 'v1.2.3', '1.2', '1.2.3.4', '0.1', '9007199254740992.0.0']) {
       const result = run(ctx, [bad])
       assert.equal(result.status, 1, `version ${bad} must be rejected`)
       assert.match(result.stderr, /invalid version/, bad)
@@ -265,3 +262,58 @@ test('a clean release on main bumps, commits, tags and pushes atomically', () =>
     destroy(ctx)
   }
 })
+
+test('the release script and publish workflow require the same exact heading', t => {
+  const ctx = setup()
+  t.after(() => destroy(ctx))
+  writeFileSync(join(ctx.root, 'CHANGELOG.md'), CHANGELOG.replace('## 0.2.0', ' ## 0.2.0'))
+  git(ctx.root, ['commit', '-qam', 'indented heading'])
+  const before = snapshot(ctx)
+  const result = run(ctx, ['0.2.0'])
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /CHANGELOG/)
+  assert.deepEqual(snapshot(ctx), before)
+})
+
+test('a shared package file and a subdirectory invocation fail before the bump', t => {
+  const ctx = setup()
+  t.after(() => destroy(ctx))
+  const before = snapshot(ctx)
+  const subdir = run(ctx, ['0.2.0'], join(ctx.root, 'scripts'))
+  assert.equal(subdir.status, 1)
+  assert.match(subdir.stderr, /repository root/)
+  linkSync(join(ctx.root, 'package.json'), join(ctx.remoteParent, 'shared'))
+  const result = run(ctx, ['0.2.0'])
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /single link/)
+  assert.deepEqual(snapshot(ctx), before)
+})
+
+for (const reject of ['pre-commit', 'post-commit', 'pre-receive']) {
+  test('failed ' + reject + ' preserves working files and gives scoped recovery instructions', t => {
+    const ctx = setup()
+    t.after(() => destroy(ctx))
+    const before = snapshot(ctx)
+    const hook = join(reject === 'pre-receive' ? ctx.remote : join(ctx.root, '.git'), 'hooks', reject)
+    writeFileSync(hook, '#!/bin/sh\n' + (reject === 'post-commit' ? 'echo local > local.txt\n' : 'exit 1\n'))
+    chmodSync(hook, 0o755)
+    const result = run(ctx, ['0.2.0'])
+    const after = snapshot(ctx)
+    assert.equal(result.status, 1, result.stdout)
+    assert.equal(after.remoteHead, before.remoteHead)
+    assert.equal(after.remoteTags, before.remoteTags)
+    assert.doesNotMatch(result.stderr, /reset --hard|remote was NOT changed/)
+    if (reject === 'pre-receive') {
+      assert.match(result.stderr, /git ls-remote origin refs\/heads\/main refs\/tags\/v0\.2\.0/)
+      assert.equal(after.tags, 'v0.2.0')
+    } else if (reject === 'post-commit') {
+      assert.match(result.stderr, /unexpected changes/)
+      assert.equal(readFileSync(join(ctx.root, 'local.txt'), 'utf8'), 'local\n')
+      assert.equal(after.tags, '')
+    } else {
+      assert.match(result.stderr, /git restore --source=HEAD --staged --worktree -- package\.json/)
+      assert.equal(after.head, before.head)
+      assert.equal(after.tags, '')
+    }
+  })
+}

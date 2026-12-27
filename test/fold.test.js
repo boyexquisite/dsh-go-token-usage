@@ -74,8 +74,7 @@ test('seeded: a marker without inherited counts everything', async () => {
 })
 
 test('seeded: a log truncated before its end marker is not counted twice', async () => {
-  // 2026-11-25：seeded 头说明前缀属于父会话、父日志已经计过。前缀还没走完 end-seed
-  // 就截断时，旧行为把整段再计一次（实测 115→230），且 recount 同规则不报差异。
+  // 父对话已统计继承前缀。收到 end-seed 前，子对话不重复记账。
   const rec = await parseOne({
     lines: [header({ isSeeded: true }), message(0, 1, 1, usage(10, 100, 5))],
   })
@@ -199,8 +198,7 @@ test('a large single line does not break streaming', async () => {
 
 test('a torn final zstd frame keeps the readable prefix and never crashes', async () => {
   const lines = [header(), message(1, 1, 1, usage(10, 100, 5)), message(2, 2, 1, usage(7, 70, 3))]
-  // 2026-11-28 审查 P2-4：原来拼接的是「整帧链的第 base.length 字节起的一截」，等于把
-  // 第二帧从中间切开，并不是「第二帧从头被截断」。这里把第二帧单独压缩再截。
+  // 单独压缩第二帧再截断，保证第一帧完整。
   const firstFrame = z(lines.slice(0, 2)) // header + 115 tokens
   const secondFrame = z(lines.slice(2)) // 80 tokens, 自己的帧
   const fullTotal = tokensOf(await parseOne({ bytes: Buffer.concat([firstFrame, secondFrame]) }))
@@ -247,4 +245,18 @@ test('null and absent turn numbers match when a retry closes the slot', async ()
   ] })
   assert.equal(rec.totals.calls, 2)
   assert.equal(tokensOf(rec), 34)
+})
+
+test('small adjacent frames, skippable blocks and high expansion preserve trailing usage', async () => {
+  const padding = z([JSON.stringify({ type: 'tool/result', data: { text: 'x'.repeat(9 << 20) } })])
+  const skipped = Buffer.alloc(17)
+  skipped.writeUInt32LE(0x184d2a5a)
+  skipped.writeUInt32LE(9, 4)
+  const first = z([message(1, 1, 1, usage(10, 100, 5))])
+  const last = z([message(2, 2, 1, usage(7, 70, 3))])
+  const frames = [z([header()]), skipped, first, padding, last, skipped.subarray(0, 11)]
+  const rec = await parseOne({ bytes: Buffer.concat(frames) })
+  assert.equal(tokensOf(rec), 195)
+  assert.equal(rec.totals.calls, 2)
+  assert.equal(rec.partial, true)
 })

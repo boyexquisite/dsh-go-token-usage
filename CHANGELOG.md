@@ -1,11 +1,22 @@
 # Changelog / 更新日志
 
-## Unreleased / 未发布
+## 0.4.4
 
-- DSH 从可读日志修正旧版缓存命中率，保留缺失和截短的历史。核对逐会话检查用量明细和命中率分母。
-- 修复重试乱序、跨步骤零结算、同路径换会话和旧进程覆盖新索引。Claude 和反重力逐条选择更完整的响应副本。Codex 同毫秒的不同模型不再合并。
-- DSH corrects legacy cache coverage from available logs and retains missing or truncated history. Verify checks usage details and cache denominators per session.
-- Fixed out-of-order retries, zero settlements across steps, reused paths and stale index writes. Claude and Antigravity select the more complete copy per response. Codex distinguishes same-millisecond calls across models.
+### 中文
+
+- 命中率只使用能配对的缓存读取和输入量。旧索引会从可读日志或匹配的日期与回合明细补齐分母。复制统计可以查看原始整数、上报范围和缺少计数的调用数。
+- 修正 DSH 迟到的重试、零用量结算、继承记录及同路径更换会话。核对逐会话检查调用、模型、日期和缓存明细，单列日志消失或变短后保留的历史。
+- 修正 Codex 重放、计数缺失和父会话用量重复计入。Claude Code 跨文件合并同一响应的分段计数，支持部分分段缺少消息 ID 的情况。反重力读取活跃数据库时会检查写入中的变更。连续中断的写入不再冲掉较完整的统计。
+- 多个窗口共享客户端设置，切换时会取消过期核对和出图。统计、复制和图片按同一天取数，同一轮推送复用公共计算。英文状态条优先保留本对话与今日用量。
+- 修正并发保存、缓存权限恢复及图片字体回退。安装器逐文件校验桥接，升级原版旧桥接时保留备份，并保留插件的停用状态。
+
+### English
+
+- Hit rates now count only paired cache reads and inputs. Older indexes recover missing denominators from readable logs or matching daily and per-turn totals. Copied reports include exact counts and the scope of reported data.
+- Fixed late DSH retries, zero settlements, inherited history and reused log paths. Verify compares calls, models, dates and cache details by session and identifies retained history from missing or shorter logs.
+- Fixed Codex replays, missing counters and double-counted parent sessions. Claude Code combines partial readings across files even when some blocks omit the message ID. Antigravity checks for changes during a live database read. Repeated interrupted writes preserve the more complete reading.
+- Shared client preferences invalidate outdated checks and exports. Panels, copies and cards use a consistent calendar day. Open panels share calculations within an update. English strips keep chat and daily totals visible.
+- Improved concurrent saves, recovery after cache permissions change and font fallback. The installer verifies bridge files individually, backs up unmodified legacy bridges before upgrading and preserves disabled plugins.
 
 ## 0.4.3
 

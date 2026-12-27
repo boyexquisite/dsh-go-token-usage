@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import zlib from 'node:zlib'
 import { UsageLedger } from '../lib/ledger.js'
 import { totalTokens } from '../lib/tally.js'
-import { displayCompact, historyNote, stripData, summaryText, turnNoteData, usageData, usageView, verifyLine } from '../lib/view.js'
+import { displayCompact, displayedShares, historyNote, stripData, summaryText, turnNoteData, usageData, usageView, verifyLine } from '../lib/view.js'
 
 const NOW = new Date(2026, 10, 12, 12, 0, 0).getTime()
 const header = JSON.stringify({ type: 'session', version: 4, id: 'session-aaa', createdAt: NOW, cwd: '/p' })
@@ -76,11 +76,11 @@ test('usageView: five aligned cards in the requested order', async () => {
     assert.deepEqual(todayTable.rows, { $: 'data.modelRows' })
     assert.deepEqual(todayTable.columns.map((c) => (typeof c === 'string' ? c : c.label)), ['模型', '来源', 'tokens'])
     const week = cards[3]
-    assert.deepEqual(week.children[1].items.map((i) => i.label).slice(4), ['日均', '覆盖天数（天）'])
+    assert.deepEqual(week.children[1].items.map((i) => i.label).slice(4), ['日均', '活跃天数'])
     assert.equal(collect(week, 'chart').length, 1)
     const month = cards[4]
     const monthLabels = month.children[1].items.map((i) => i.label)
-    assert.deepEqual(monthLabels.slice(4), ['日均', '覆盖天数（天）', '未缓存输入', '缓存读取', '缓存写入', '其中推理'])
+    assert.deepEqual(monthLabels.slice(4), ['日均', '活跃天数', '未缓存输入', '缓存读取', '缓存写入', '其中推理'])
     assert.ok(month.children[1].items.length <= 24)
     assert.equal(collect(chat, 'row').length, 0)
     assert.equal(collect(chat, 'metric').length, 0)
@@ -200,13 +200,13 @@ test('the panel explains a vanished log instead of showing zero history', async 
     await ledger.refresh()
     const data = usageData(ledger, { sessionId: 'session-aaa' }, 'zh-CN')
     assert.equal(data.all.total, '6.09k', 'the numbers read from that log stay counted')
-    assert.equal(data.historyNote, '1 个日志已不存在，历史按缓存保留')
-    assert.ok(data.updated.includes('历史按缓存保留'), data.updated)
-    assert.match(usageData(ledger, {}, 'en-US').historyNote, /log\(s\) gone/)
+    assert.equal(data.historyNote, '1 份日志仅剩缓存，用量已保留')
+    assert.ok(data.updated.includes('用量已保留'), data.updated)
+    assert.match(usageData(ledger, {}, 'en-US').historyNote, /usage retained in cache/)
     // Verify must not call this a mismatch: the log is gone, not the number wrong.
     const line = verifyLine(ledger, await ledger.recount(), 'zh-CN')
-    assert.ok(line.startsWith('核对：一致'), line)
-    assert.ok(line.includes('1 个日志已丢失'), line)
+    assert.ok(line.includes('无法核对原日志'), line)
+    assert.ok(line.includes('1 份仅有缓存'), line)
   } finally {
     ledger.dispose()
     rmSync(home, { recursive: true, force: true })
@@ -337,7 +337,12 @@ test('cache hit rate is per chat: a relay chat shows a dash on a mixed host', as
     assert.equal(relayNotes['1'].text, '110', 'no fabricated hit rate on its turn note')
     const officialNotes = turnNoteData(ledger, { sessionId: 'session-aaa' }, 'zh-CN')
     assert.match(officialNotes['1'].text, /命中90%/)
-    assert.ok(summaryText(ledger, { sessionId: 'session-ccc' }, 'zh-CN').includes('命中率 90%（已报 1/2）'))
+    const copied = summaryText(ledger, { sessionId: 'session-ccc' }, 'zh-CN')
+    assert.match(copied, /累计: 1,115 tokens · 2 次/)
+    assert.match(copied, /本对话: 110 tokens · 1 次\n  命中率 —/)
+    assert.match(copied, /命中率 90%（已报 1\/2） · 缓存读取 \/ 已报输入 900 \/ 1,000/)
+    assert.doesNotMatch(copied, /900 \/ 1,100/)
+    assert.match(summaryText(ledger, {}, 'en-US'), /Cache reads \/ reported input 900 \/ 1,000/)
   } finally {
     ledger.dispose()
     rmSync(home, { recursive: true, force: true })
@@ -405,8 +410,8 @@ test('verify names lost history instead of a fake token diff', async () => {
     await ledger.refresh()
     assert.equal(totalTokens(ledger.allTime()), 341, 'cached history is kept')
     const line = verifyLine(ledger, await ledger.recount(), 'zh-CN')
-    assert.ok(line.startsWith('核对：一致'), line)
-    assert.ok(line.includes('1 个日志已丢失'), line)
+    assert.ok(line.includes('一致（可读部分）'), line)
+    assert.ok(line.includes('1 份仅有缓存'), line)
     ledger.dispose()
   } finally {
     rmSync(home, { recursive: true, force: true })
@@ -462,8 +467,6 @@ test('a chat with no ledger record shows dashes instead of zeros', async () => {
   }
 })
 
-
-// ── V-01 / V-13: model and provider labels are sanitized and clipped ─────────
 test('abnormal model/provider names stay single-line, clipped and inside the data budget', async () => {
   const home = mkdtempSync(join(tmpdir(), 'dsh-labels-'))
   try {
@@ -507,7 +510,6 @@ test('abnormal model/provider names stay single-line, clipped and inside the dat
   }
 })
 
-// ── V-06: absurd totals stay ≤5 chars and never break the protocol limits ───
 test('displayCompact clamps huge totals and the strip/notes stay inside 24/16 chars', async () => {
   assert.equal(displayCompact(999), '999')
   assert.equal(displayCompact(1234), '1.23k')
@@ -528,7 +530,7 @@ test('displayCompact clamps huge totals and the strip/notes stay inside 24/16 ch
       JSON.stringify({ type: 'session', version: 4, id: 'session-huge', createdAt: NOW, cwd: '/p' }),
       JSON.stringify({
         type: 'assistant/message', seq: 1, time: NOW,
-        data: { turn: 1, step: 1, usage: { inputTokens: 1e15, cacheReadTokens: 9e15, outputTokens: 1 }, message: { source: { provider: 'p', model: 'm1' } } },
+        data: { turn: 1, step: 1, usage: { inputTokens: 1e15, cacheReadTokens: 8e15, outputTokens: 1 }, message: { source: { provider: 'p', model: 'm1' } } },
       }),
     ]
     writeFileSync(join(dir, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync(Buffer.from(events.join('\n') + '\n')))
@@ -536,7 +538,7 @@ test('displayCompact clamps huge totals and the strip/notes stay inside 24/16 ch
     await ledger.refresh()
     for (const locale of ['zh-CN', 'en-US']) {
       const data = usageData(ledger, { sessionId: 'session-huge' }, locale)
-      assert.equal(data.all.total, '10P')
+      assert.equal(data.all.total, '9P')
       assert.ok([...data.all.total].length <= 5)
       const strip = stripData(ledger, { sessionId: 'session-huge' }, locale, NOW)
       assert.ok([...strip.text].length <= 24, `${locale} strip: ${strip.text}`)
@@ -555,7 +557,6 @@ test('displayCompact clamps huge totals and the strip/notes stay inside 24/16 ch
   }
 })
 
-// ── V-11: the copied summary lists the same six models as the panel/image ───
 test('summaryText lists the same six models as the panel and the image', async () => {
   const home = mkdtempSync(join(tmpdir(), 'dsh-six-'))
   try {
@@ -580,7 +581,6 @@ test('summaryText lists the same six models as the panel and the image', async (
   }
 })
 
-// ── V-12: a fresh host never claims "已更新 —" ───────────────────────────────
 test('a never-scanned host does not show an updated-at dash', async () => {
   const home = mkdtempSync(join(tmpdir(), 'dsh-fresh-'))
   try {
@@ -617,4 +617,88 @@ test('a one-call discrepancy uses the singular label in English', () => {
     compareRecount: () => ({ unexplainedTokens: 0, unexplainedCalls: 1, skippedDirs: 0 }),
   }
   assert.equal(verifyLine(ledger, {}, 'en-US'), 'Diff 1 call')
+})
+
+test('client share labels distribute rounding residue and preserve tiny positive values', () => {
+  const format = tokens => displayedShares({ clientShares: () => tokens.map(n => ({ tokens: n, status: 'ok' })) })
+    .map(item => item.percent)
+  assert.deepEqual(format([625, 271, 95, 9]), ['62.5%', '27.1%', '9.5%', '0.9%'])
+  assert.deepEqual(format([1, 1, 1]), ['33.34%', '33.33%', '33.33%'])
+  assert.deepEqual(format([0, 0]), ['0%', '0%'])
+  assert.deepEqual(format([1_000_000, 1]), ['>99.99%', '<0.01%'])
+  const sample = [1_091_987_653, 2_354_321, 761_230, 56_708_213]
+  const sum = format(sample).reduce((n, value) => n + Math.round(Number.parseFloat(value) * 100), 0)
+  assert.equal(sum, 10_000)
+})
+
+test('client management keeps a short heading and hides absent clients without history', () => {
+  const clients = {
+    codex: { detected: true, enabled: false },
+    antigravity: { detected: true, enabled: false },
+    claude: { detected: true, enabled: false },
+  }
+  for (const locale of ['en-US', 'zh-CN']) {
+    const panel = usageView({}, { locale }, { clients, showImage: false })
+    assert.equal(collect(panel, 'image').length, 0)
+    const management = panel.children.at(-1)
+    assert.ok(management.label.length <= 20)
+    assert.ok(management.label.includes('3'))
+    assert.equal(collect(management, 'list')[0].items.length, 3)
+  }
+  clients.claude = { detected: false, enabled: true }
+  const view = usageView({}, { locale: 'en-US' }, { clients, externalEnabled: true, sources: ['dsh'] })
+  assert.equal(collect(view, 'select').length, 0)
+  assert.deepEqual(collect(view, 'list')[0].items.map(i => i.action), ['toggle-codex', 'toggle-antigravity'])
+  assert.ok(collect(view, 'actions').some(group => group.items.some(i => i.action === 'disable-external')))
+})
+
+
+test('long partial turn notes keep a truthful rate within the bridge limit', () => {
+  const tokens = 1_250_000_000_000
+  const prompt = 2_000_000
+  for (const [cached, pattern] of [[1_999_800, />99%/], [1_999_999, />99%/], [1, /<1%/], [290_000, /14\.5%/]]) {
+    const totals = { cached, input: tokens - cached, cacheWrite: 0, output: 0, calls: 10001 }
+    const ledger = {
+      sessionTurnsOf: () => [[1, totals]],
+      turnCacheCoverage: () => ({ calls: totals.calls, withCounters: 10000, prompt }),
+    }
+    const { text } = turnNoteData(ledger, { sessionId: 'a' }, 'en-US')['1']
+    assert.ok([...text].length <= 16)
+    assert.match(text, pattern)
+    assert.match(text, /part/)
+  }
+})
+
+test('late messages cannot push the newest turns out of the native 64-note window', () => {
+  const entries = Array.from({ length: 240 }, (_, i) => [240 - i, { input: 600, cached: 400, output: 5, calls: 1, cacheWrite: 0 }])
+  const ledger = {
+    sessionTurnsOf: () => new Map(entries),
+    turnCacheCoverage: () => ({ calls: 1, withCounters: 1, prompt: 1000 }),
+  }
+  for (const locale of ['zh-CN', 'en-US']) {
+    const notes = turnNoteData(ledger, { sessionId: 'session-long' }, locale)
+    assert.deepEqual(Object.keys(notes), Array.from({ length: 64 }, (_, i) => String(177 + i)))
+    assert.match(notes[240].text, /40%/)
+    assert.ok(Buffer.byteLength(JSON.stringify(notes)) < 12 * 1024)
+  }
+})
+
+test('long off-peak and peak labels cannot crowd either total out of the strip', () => {
+  const bucket = input => ({ input, output: 0, cached: 0, cacheWrite: 0 })
+  for (const input of [1, 999, 1234, 12345678, Number.MAX_SAFE_INTEGER]) {
+    const ledger = { session: () => bucket(input), window: () => bucket(34567890123) }
+    for (const hour of [2, 12]) {
+      const at = Date.UTC(2026, 10, 13, hour)
+      for (const locale of ['EN-US', 'zh-CN']) {
+        const { text, icon } = stripData(ledger, { sessionId: 'chat' }, locale, at)
+        const zh = locale === 'zh-CN'
+        assert.ok([...text].length <= 24)
+        const [chat, today, price] = text.split('·').map(part => part.trim())
+        assert.equal(chat, (zh ? '本对话 ' : 'Chat ') + displayCompact(input))
+        assert.equal(today, (zh ? '今日 ' : 'today ') + '34.6B')
+        if (zh) assert.equal(price, hour === 2 ? '峰价' : '谷价')
+        assert.equal(icon, hour === 2 ? 'warning' : 'coin')
+      }
+    }
+  }
 })

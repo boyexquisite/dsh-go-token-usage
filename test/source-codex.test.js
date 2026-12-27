@@ -322,3 +322,353 @@ test('a billed cumulative event separates identical standalone calls at one time
   assert.equal(totalTokens(record.totals), 300)
   assert.equal(record.totals.calls, 3)
 })
+
+test('Codex associates early usage with the first context and reads epoch millisecond strings', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-models-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'usage.jsonl')
+  const block = n => ({ input_tokens: 100 * n, output_tokens: 10 * n, total_tokens: 110 * n })
+  const first = JSON.parse(tcLine(block(1), block(1), DAY1, 1))
+  first.timestamp = String(DAY1)
+  writeFileSync(file, [
+    JSON.stringify(first), ctxLine('first', DAY1, 2), tcLine(block(2), block(1), DAY1, 3),
+    ctxLine('last', DAY2, 4), tcLine(block(3), block(1), DAY2, 5),
+  ].join('\n'))
+  const { events } = await parseCodexLog(file, { rootDir: root, fallbackTime: DAY2 })
+  assert.deepEqual(events.map(event => event.model), ['first', 'first', 'last'])
+  assert.equal(events[0].timestamp, DAY1)
+})
+
+test('a copied parent context cannot override the model in the Codex child header', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-child-model-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'usage.jsonl')
+  writeFileSync(file, [
+    metaLine('child', { model: 'child-model', forked_from_id: 'parent', subagent_history_start_ordinal: 7 }),
+    ctxLine('parent-model', DAY1, 4),
+    tcLine({ input_tokens: 1000, output_tokens: 100 }, { input_tokens: 100, output_tokens: 10 }, DAY1, 8),
+  ].join('\n'))
+  const { events } = await parseCodexLog(file, { rootDir: root })
+  assert.deepEqual(events.map(e => [e.model, e.total]), [['child-model', 110]])
+})
+
+test('Codex explicit additive write-only calls stay on the correct day', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-write-only-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'usage.jsonl')
+  const write = { input_tokens: 0, output_tokens: 0, cache_write_input_tokens: 44, total_tokens: 44 }
+  const next = { input_tokens: 100, output_tokens: 10, total_tokens: 110 }
+  writeFileSync(file, [
+    tcLine(write, write, DAY1, 1), tcLine(write, write, DAY1, 2),
+    tcLine({ ...next, total_tokens: 154, cache_write_input_tokens: 44 }, next, DAY2, 3),
+  ].join('\n'))
+  const { events, record } = await parseCodexLog(file, { rootDir: root })
+  assert.deepEqual(events.map(e => e.total), [44, 110])
+  assert.equal(record.days[dayKey(DAY1)].cacheWrite, 44)
+  assert.equal(record.days[dayKey(DAY2)].cacheWrite, 0)
+})
+
+async function parseRows(t, lines) {
+  const root = mkdtempSync(join(tmpdir(), 'codex-counters-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'session.jsonl')
+  writeFileSync(file, lines.join('\n') + '\n')
+  return parseCodexLog(file, { rootDir: root })
+}
+
+test('replaying a block of ordinals cannot simulate a rollback, a new timestamp can', async t => {
+  const step = n => ({ input_tokens: 100 * n, output_tokens: 10 * n, total_tokens: 110 * n })
+  const one = tcLine(step(1), step(1), DAY1, 1)
+  const two = tcLine(step(2), step(1), DAY1, 2)
+  const { record } = await parseRows(t, [
+    one, two, one, two, tcLine(step(3), step(1), DAY1, 3), tcLine(step(1), step(1), DAY2, 1),
+  ])
+  assert.equal(totalTokens(record.totals), 440)
+  assert.equal(record.totals.calls, 4)
+})
+
+test('a missing input or output counter and the following status echo preserve cumulative baselines', async t => {
+  const step = n => ({ input_tokens: 100 * n, output_tokens: 10 * n, cached_input_tokens: 40 * n, total_tokens: 110 * n })
+  const { record } = await parseRows(t, [
+    tcLine(step(1), step(1), DAY1, 1),
+    tcLine({ ...step(2), output_tokens: undefined }, step(1), DAY1, 2),
+    tcLine({ ...step(2), output_tokens: undefined }, step(1), DAY1, 3),
+    tcLine({ ...step(3), input_tokens: undefined }, step(1), DAY2, 4),
+    tcLine(step(4), step(1), DAY2, 5),
+  ])
+  assert.equal(record.totals.calls, 4)
+  assert.equal(record.totals.cached, 160)
+  assert.equal(totalTokens(record.days[dayKey(DAY1)]), 220)
+  assert.equal(totalTokens(record.days[dayKey(DAY2)]), 220)
+})
+
+test('a subagent cut excludes the copied cumulative prefix even without a fork ID', async t => {
+  const step = n => ({ input_tokens: 100 * n, output_tokens: 10 * n, total_tokens: 110 * n })
+  const { record } = await parseRows(t, [
+    metaLine('child', { subagent_history_start_ordinal: 3 }),
+    tcLine(step(9), step(1), DAY1, 2),
+    tcLine(step(10), step(1), DAY2, 3),
+    tcLine(step(11), step(1), DAY2, 4),
+  ])
+  assert.equal(totalTokens(record.totals), 220)
+  assert.equal(record.days[dayKey(DAY1)], undefined)
+})
+
+test('a later cumulative counter distinguishes two identical cache-only writes from a status echo', async t => {
+  const base = { input_tokens: 100, output_tokens: 10 }
+  const write = n => ({ input_tokens: 0, output_tokens: 0, cache_write_input_tokens: n, total_tokens: n })
+  const cumulative = n => ({ ...base, cache_write_input_tokens: n, total_tokens: n + 110 })
+  const lines = [
+    tcLine(cumulative(0), undefined, DAY1, 1),
+    tcLine(cumulative(5), write(5), DAY1, 2),
+    tcLine(base, write(5), DAY1, 3),
+  ]
+  const pending = await parseRows(t, lines)
+  assert.equal(pending.record.partial, true)
+  assert.equal(pending.record.totals.cacheWrite, 5)
+  for (const total of [11, 16]) {
+    const { record } = await parseRows(t, [...lines, tcLine(cumulative(total), write(6), DAY2, 4)])
+    assert.equal(record.partial, false)
+    assert.equal(record.totals.cacheWrite, total)
+    assert.equal(record.days[dayKey(DAY1)].cacheWrite, total - 6)
+    assert.equal(record.days[dayKey(DAY2)].cacheWrite, 6)
+  }
+})
+
+test('Codex accepts Unix seconds across a calendar boundary instead of booking in 1970', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-seconds-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'usage.jsonl')
+  const usage = { input_tokens: 75, output_tokens: 25, total_tokens: 100 }
+  const event = { ...JSON.parse(tcLine(usage, usage)), timestamp: String(DAY2 / 1000) }
+  writeFileSync(file, [metaLine('epoch'), JSON.stringify(event)].join('\n'))
+  const { record } = await parseCodexLog(file, { rootDir: root })
+  assert.deepEqual(Object.keys(record.days), [dayKey(DAY2)])
+})
+
+test('one counter can settle a run of cache-only writes and echoes across midnight', async t => {
+  const base = { input_tokens: 100, output_tokens: 10, cached_input_tokens: 80 }
+  const write = n => ({ input_tokens: 0, output_tokens: 0, cache_write_input_tokens: n, total_tokens: n })
+  const cumulative = n => ({ ...base, cache_write_input_tokens: n, total_tokens: n + 110 })
+  const rows = [
+    tcLine(cumulative(0), undefined, DAY1, 1),
+    tcLine(cumulative(5), write(5), DAY1, 2),
+    ...[3, 4, 5, 6].map(i => tcLine(base, write(5), DAY1 + i, i)),
+  ]
+  for (const count of [0, 1, 2, 3, 4]) {
+    const total = 11 + 5 * count
+    const { events, record } = await parseRows(t, [...rows, tcLine(cumulative(total), write(6), DAY2, 7)])
+    assert.equal(record.partial, false)
+    assert.equal(record.totals.cacheWrite, total)
+    assert.equal(record.totals.calls, 3 + count)
+    assert.equal(record.days[dayKey(DAY1)].cacheWrite, total - 6)
+    assert.equal(record.days[dayKey(DAY2)].cacheWrite, 6)
+    assert.equal(events.at(-1).total, 6)
+    assert.equal(events[0].cacheRead, 80)
+  }
+  const unresolved = await parseRows(t, [...rows, tcLine(cumulative(21), undefined, DAY2, 7)])
+  assert.equal(unresolved.record.partial, true)
+  assert.equal(unresolved.record.totals.cacheWrite, 21)
+})
+
+test('repeated totals with both cumulative input and output omitted are not new charges', async t => {
+  const block = n => ({
+    input_tokens: 100 * n, output_tokens: 10 * n, cached_input_tokens: 80 * n,
+    reasoning_output_tokens: 6 * n, cache_write_input_tokens: 0, total_tokens: 110 * n,
+  })
+  for (const key of ['total_tokens', 'cached_input_tokens', 'reasoning_output_tokens']) {
+    const thin = n => ({ [key]: block(n)[key] })
+    const { record, events } = await parseRows(t, [
+      tcLine(thin(1), block(1), DAY1, 1),
+      tcLine(thin(1), block(1), DAY1 + 1, 2),
+      tcLine(thin(2), block(1), DAY1 + 2, 3),
+      tcLine(thin(2), block(1), DAY2, 4),
+      tcLine(block(3), block(1), DAY2 + 1, 5),
+    ])
+    assert.equal(record.partial, false)
+    assert.deepEqual(events.map(e => e.timestamp), [DAY1, DAY1 + 2, DAY2 + 1])
+    assert.equal(record.totals.calls, 3)
+    assert.equal(record.totals.cached, 240)
+    assert.equal(record.rawTokens, 330)
+  }
+  const { record } = await parseRows(t, [
+    tcLine(block(1), block(1), DAY1, 1),
+    tcLine({ cache_write_input_tokens: 0 }, block(1), DAY2, 2),
+  ])
+  assert.equal(record.partial, true)
+  assert.equal(record.totals.calls, 1)
+})
+
+test('Codex rejects a blank or malformed export but allows a valid zero-usage log', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-partial-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'test.jsonl')
+  for (const content of ['  \n', '\ufeff', '{invalid}', '{"export":}']) {
+    writeFileSync(file, content)
+    await assert.rejects(parseCodexLog(file), /corrupt/)
+  }
+  writeFileSync(file, metaLine('session-no-billed-calls'))
+  const parsed = await parseCodexLog(file)
+  assert.equal(parsed.record.rawEventCount, 0)
+  assert.equal(parsed.record.partial, false)
+})
+
+test('compatible ordinal replays fill omitted cumulative, last and read counters before billing', async t => {
+  const block = (input, cached, output) => ({
+    input_tokens: input, cached_input_tokens: cached, output_tokens: output, total_tokens: input + output,
+  })
+  const first = block(100, 70, 10)
+  const full = tcLine(first, first, DAY1, 1)
+  const bare = { ...first, cached_input_tokens: undefined }
+  const count = tcLine(bare, bare, DAY1, 1)
+  const cumulative = tcLine(first, null, DAY1, 1)
+  const single = tcLine(null, first, DAY1, 1)
+  const rest = [
+    tcLine(block(140, 90, 30), block(40, 20, 20), DAY1 + 1, 2),
+    tcLine(block(248, 140, 41), block(108, 50, 11), DAY2, 3),
+  ]
+  for (const [a, b] of [[full, single], [count, full], [cumulative, single], [single, cumulative]]) {
+    for (const lines of [[a, b, ...rest], [a, ...rest, b]]) {
+      const { record, events } = await parseRows(t, lines)
+      assert.deepEqual(events.map(e => e.total), [110, 60, 119])
+      assert.equal(record.totals.cached, 140)
+      assert.equal(record.partial, false)
+    }
+  }
+})
+
+test('matching an ordinal across a real reset does not erase either call', async t => {
+  const block = { input_tokens: 75, output_tokens: 25 }
+  const both = tcLine(block, block, DAY1, 1)
+  const { events } = await parseRows(t, [
+    both, tcLine({ input_tokens: 150, output_tokens: 50 }, block, DAY1, 2),
+    tcLine(block, block, DAY2, 1), tcLine(undefined, block, DAY1, 1),
+  ])
+  assert.deepEqual(events.map(e => e.timestamp), [DAY1, DAY1, DAY2])
+})
+
+test('infer only one missing primary from a disjoint total and reject impossible hit rates', async t => {
+  const full = { input_tokens: 100, cached_input_tokens: 80, output_tokens: 20, total_tokens: 120 }
+  for (const which of ['input_tokens', 'output_tokens']) {
+    const thin = { ...full, [which]: undefined }
+    for (const line of [tcLine(thin, thin), tcLine(null, thin), tcLine(thin, null)]) {
+      const { record } = await parseRows(t, [line])
+      assert.equal(totalTokens(record.totals), 120)
+      assert.equal(record.totals.cached, 80)
+      assert.equal(record.cachePrompt[dayKey(DAY1)], 100)
+      assert.equal(record.partial, false)
+    }
+  }
+  const broken = { ...full, cached_input_tokens: 500 }
+  const { record, events } = await parseRows(t, [
+    tcLine(broken, broken, DAY1, 1),
+    tcLine({ input_tokens: 200, output_tokens: 40, total_tokens: 240, cached_input_tokens: 160 }, full, DAY1, 2),
+  ])
+  assert.equal(totalTokens(record.totals), 240)
+  assert.equal(record.totals.cached, 80)
+  assert.deepEqual(events.map(e => e.cacheCounters), [false, true])
+  assert.equal(record.cachePrompt[dayKey(DAY1)], 100)
+  assert.equal(record.partial, true)
+  for (const orphan of [{ total_tokens: 120 }, { cached_input_tokens: 80 }]) {
+    assert.equal((await parseRows(t, [tcLine(orphan, orphan)])).record.partial, true)
+  }
+})
+
+test('the smaller confirmed echo set resolves mixed pending write amounts across midnight', async t => {
+  const base = { input_tokens: 100, output_tokens: 10 }
+  const write = n => ({ input_tokens: 0, output_tokens: 0, cache_write_input_tokens: n, total_tokens: n })
+  const cumulative = n => ({ ...base, cache_write_input_tokens: n, total_tokens: n + 110 })
+  const { record, events } = await parseRows(t, [
+    tcLine(cumulative(0), undefined, DAY1, 1),
+    tcLine(cumulative(3), write(3), DAY1, 2),
+    tcLine(base, write(3), DAY1 + 1, 3),
+    tcLine(base, write(2), DAY2, 4),
+    tcLine(base, write(2), DAY2 + 1, 5),
+    tcLine(cumulative(17), write(9), DAY2 + 2, 6),
+  ])
+  assert.equal(record.partial, false)
+  assert.deepEqual(events.map(e => e.cacheWrite), [0, 3, 3, 2, 9])
+  assert.equal(record.days[dayKey(DAY1)].cacheWrite, 6)
+  assert.equal(record.days[dayKey(DAY2)].cacheWrite, 11)
+})
+
+test('unchanged cumulative writes allow exact day splits after the last-call block disappears', async t => {
+  for (const included of [false, true]) for (const missing of ['input_tokens', 'output_tokens']) {
+    const first = { input_tokens: included ? 104 : 90, cached_input_tokens: 40,
+      cache_write_input_tokens: 14, output_tokens: 10, total_tokens: 114 }
+    const second = { ...first, input_tokens: first.input_tokens + 70, cached_input_tokens: 90,
+      output_tokens: 40, total_tokens: 214, [missing]: undefined }
+    const third = { ...first, input_tokens: first.input_tokens + 90, cached_input_tokens: 95,
+      output_tokens: 45, total_tokens: 239 }
+    const { record, events } = await parseRows(t, [
+      tcLine(first, first, DAY1 - 500, 1), tcLine(second, null, DAY1, 2),
+      tcLine(second, null, DAY1, 3), tcLine(third, null, DAY2, 4),
+    ])
+    assert.equal(record.partial, false)
+    assert.deepEqual(events.map(e => e.total), [114, 100, 25])
+    assert.equal(record.cachePrompt[dayKey(DAY1)], 174)
+    assert.equal(record.cachePrompt[dayKey(DAY2)], 20)
+    assert.equal(record.days[dayKey(DAY2)].cached, 5)
+  }
+})
+
+test('one bad Codex block does not discard the independent sample or move usage to the next day', async t => {
+  const step = n => ({ input_tokens: 100 * n, cached_input_tokens: 70 * n, output_tokens: 10 * n, total_tokens: 110 * n })
+  for (const bad of [{ ...step(1), input_tokens: -1 }, { ...step(1), output_tokens: 'bad' }, ['damaged']]) {
+    for (const damaged of [tcLine(bad, step(1), DAY1, 1), tcLine(step(1), bad, DAY1, 1)]) {
+      const { record, events } = await parseRows(t, [damaged, tcLine(step(2), step(1), DAY2, 2)])
+      assert.equal(record.partial, true)
+      assert.deepEqual(events.map(e => e.total), [110, 110])
+      assert.equal(record.days[dayKey(DAY1)].cached, 70)
+      assert.equal(record.days[dayKey(DAY2)].cached, 70)
+    }
+  }
+})
+
+test('a damaged cumulative status echo cannot bill the last call twice', async t => {
+  const first = { input_tokens: 100, cached_input_tokens: 30, output_tokens: 20 }
+  const next = { input_tokens: 80, cached_input_tokens: 50, output_tokens: 10 }
+  const damaged = { input_tokens: -1 }
+  const { record, events } = await parseRows(t, [
+    tcLine(first, first, DAY1, 1), tcLine(damaged, first, DAY1 + 1, 2),
+    tcLine(damaged, next, DAY2, 3), tcLine(damaged, next, DAY2 + 1, 4),
+  ])
+  assert.equal(record.partial, true)
+  assert.deepEqual(events.map(e => e.total), [120, 90])
+  assert.equal(record.totals.cached, 80)
+})
+
+test('an inherited snapshot is a baseline for a child without a usable first sample', async t => {
+  const step = n => ({ input_tokens: 100 * n, cached_input_tokens: 70 * n, output_tokens: 10 * n, total_tokens: 110 * n })
+  for (const last of [null, { cached_input_tokens: 'bad' }, step(0)]) {
+    const { record, events } = await parseRows(t, [
+      metaLine('child', { forked_from_id: 'source', subagent_history_start_ordinal: 3 }),
+      tcLine(step(9), step(1), DAY1, 2),
+      tcLine(step(10), last, DAY2, 3),
+      tcLine(step(11), step(1), DAY2 + 1, 4),
+    ])
+    assert.deepEqual(events.map(e => e.total), [110, 110])
+    assert.equal(record.totals.cached, 140)
+    assert.equal(record.partial, true)
+    assert.equal(record.excludedReads[dayKey(DAY2)], 70)
+    assert.equal(record.cachePrompt[dayKey(DAY2)], 100)
+    assert.equal(record.days[dayKey(DAY1)], undefined)
+  }
+})
+
+test('a parent status repeated after a fork does not turn the next child counter reset into another charge', async t => {
+  const step = n => ({ input_tokens: 100 * n, cached_input_tokens: 70 * n, output_tokens: 10 * n, total_tokens: 110 * n })
+  for (const echo of [null, step(1)]) {
+    for (const base of [0, 9]) {
+      const { record, events } = await parseRows(t, [
+        metaLine('child', { subagent_history_start_ordinal: 3 }),
+        tcLine(step(9), step(1), DAY1, 2), tcLine(step(9), echo, DAY1 + 1, 3),
+        tcLine(null, step(1), DAY2, 4), tcLine(step(base + 2), step(1), DAY2 + 1, 5),
+        tcLine(step(base + 3), step(1), DAY2 + 2, 6),
+      ])
+      assert.deepEqual(events.map(e => e.total), [110, 110, 110])
+      assert.equal(record.days[dayKey(DAY1)], undefined)
+      assert.equal(record.partial, false)
+    }
+  }
+})

@@ -19,7 +19,7 @@ import { parseClaudeLog } from '../lib/sources/claude.js'
 import { hasBuiltinSqlite } from '../lib/sources/antigravity.js'
 import { discoverJsonlFiles, isUnder } from '../lib/sources/common.js'
 import { restoreRecord } from '../lib/sources/dsh.js'
-import { totalTokens } from '../lib/tally.js'
+import { dayKey, totalTokens } from '../lib/tally.js'
 import { historyNote, hitRateText, turnNoteData, usageData, usageView, verifyLine } from '../lib/view.js'
 
 const NOW = Date.parse('2026-12-26T12:00:00Z')
@@ -301,7 +301,7 @@ test('unbooking a live re-settlement on an excluded legacy mixed day never corru
   const cdir = join(home, 'cache', 'dsh-go-token-usage')
   mkdirSync(cdir, { recursive: true })
   mkdirSync(join(home, 'sessions'))
-  const day = '2026-12-26'
+  const day = dayKey(NOW)
   writeFileSync(join(cdir, 'index.json'), JSON.stringify({
     v: 11,
     files: {
@@ -427,6 +427,11 @@ test('turnNoteData keeps partial hit rate within 16 chars and coverage ratios co
   assert.ok([...notesEn['1'].text].length <= 16, notesEn['1'].text)
   assert.ok(notesEn['1'].text.includes('%'), `expected hit rate in en note, got: ${notesEn['1'].text}`)
 
+  for (const notes of [notesZh, notesEn]) {
+    assert.doesNotMatch(notes['1'].text, /≈/)
+    assert.match(notes['1'].text, /12\/13|已报|part/)
+  }
+
   // Coverage ratio formatting: large distinct counts compact, colliding counts stay exact
   assert.equal(
     hitRateText({ cached: 980_000 }, { calls: 107_346, withCounters: 106_416, prompt: 1_000_000 }, 'zh-CN'),
@@ -439,7 +444,7 @@ test('turnNoteData keeps partial hit rate within 16 chars and coverage ratios co
 })
 
 test('UI and helper edge cases: multi-detected label, toggle filter cleanup, unscanned historyNote, isUnder empty dir, dir switch cache reload', async (t) => {
-  // 1. Multiple detected disabled clients all surface in collapsible label
+  // Keep the header short and show all detected clients when expanded.
   const view = usageView({}, { locale: 'zh-CN' }, {
     sources: ['dsh'],
     externalEnabled: false,
@@ -450,7 +455,9 @@ test('UI and helper edge cases: multi-detected label, toggle filter cleanup, uns
       claude: { enabled: false, detected: true },
     },
   })
-  assert.match(view.children.at(-1).label, /已检测到 Codex \/ Claude/)
+  const management = view.children.at(-1)
+  assert.equal(management.label, '已检测到 2 个客户端')
+  assert.deepEqual(management.children.find(c => c.type === 'list').items.map(i => i.title), ['开启 Codex', '开启 Claude'])
 
   // 2. isUnder never treats empty dir string '' as filesystem root '/'
   assert.equal(isUnder('/any/abs/path.jsonl', ['']), false)

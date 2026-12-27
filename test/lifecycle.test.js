@@ -1,5 +1,3 @@
-// H9 (host side): after ctx dispose the plugin must not keep pushing panel data
-// or accept new feeds. The ledger-side "no save after dispose" lives in ledger.js.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'

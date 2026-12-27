@@ -15,8 +15,21 @@
     "dsh-go-token-usage": "bin/install.mjs"
   },
   "files": [
-    "lib",
-    "bin",
+    "lib/bridge-pin.js",
+    "lib/exec.js",
+    "lib/index.js",
+    "lib/ledger.js",
+    "lib/peak.js",
+    "lib/render.js",
+    "lib/sources/antigravity.js",
+    "lib/sources/claude.js",
+    "lib/sources/codex.js",
+    "lib/sources/common.js",
+    "lib/sources/dsh.js",
+    "lib/swap.js",
+    "lib/tally.js",
+    "lib/view.js",
+    "bin/install.mjs",
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
@@ -24,7 +37,7 @@
     "CHANGELOG.md",
     "scripts/render.py",
     "scripts/clean-assets.mjs",
-    "assets"
+    "assets/placeholder.png"
   ],
   "keywords": [
     "dsh",

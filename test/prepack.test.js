@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -95,8 +95,6 @@ test('prepack fails closed when a usage image path cannot be removed (root-safe 
   }
 })
 
-// ── 2026-11-28 审查 P1-1：白名单只比名字时，同名目录/软链能带着私有文件进包 ──
-
 test('prepack refuses a directory that hides private files behind an allow-listed name', () => {
   const root = makePackage()
   try {
@@ -171,4 +169,24 @@ test('prepack fails closed when a usage image cannot be removed', { skip: (proce
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('prepack never cleans through a symlinked assets directory', t => {
+  const root = makePackage()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const outside = join(root, 'unrelated')
+  mkdirSync(outside)
+  const sample = join(outside, 'usage-20261112-120000.png')
+  writeFileSync(sample, 'other data')
+  rmSync(join(root, 'assets'), { recursive: true })
+  symlinkSync(outside, join(root, 'assets'), 'dir')
+  assert.notEqual(run(root).status, 0)
+  assert.equal(readFileSync(sample, 'utf8'), 'other data')
+})
+
+test('prepack refuses data hidden in the otherwise empty .gitkeep', t => {
+  const root = makePackage()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  writeFileSync(join(root, 'assets', '.gitkeep'), 'not the repository file')
+  assert.notEqual(run(root).status, 0)
 })

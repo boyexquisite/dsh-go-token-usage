@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, st
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { historyNote, verifyLine } from '../lib/view.js'
 import { UsageLedger } from '../lib/ledger.js'
 import { totalTokens } from '../lib/tally.js'
 import { makeAntigravityDb } from './antigravity-fixture.js'
@@ -257,4 +258,165 @@ test('restore with an earlier mtime wins over a stale writer on warm load', asyn
   fresh.dispose()
   stale.dispose()
   assert.equal(ledger().allTime('claude').calls, 1)
+})
+
+for (const source of ['antigravity', 'claude']) {
+  test(source + ': intersecting copies with reversed ID order have identical owners on cold and warm Verify',
+    { skip: source === 'antigravity' && !sqlite }, async t => {
+      const { ledger, write } = fixture(t, source)
+      write('a', 1)
+      write('b', 2)
+      write('c', 2, 1)
+      for (let boot = 0; boot < 3; boot++) {
+        const current = ledger()
+        const raw = await current.recount(source)
+        assert.equal(totalTokens(raw.totals), 300)
+        await current.refresh()
+        assert.equal(totalTokens(current.allTime(source)), 300)
+        for (const recount of [raw, await current.recount(source)]) {
+          const cmp = current.compareRecount(recount, source)
+          assert.equal(cmp.unexplainedTokens + cmp.unexplainedCalls + cmp.detailMismatches, 0)
+        }
+        current.dispose()
+      }
+    })
+}
+
+test('a missing Claude owner stays retired when the files that took over vanish too', async t => {
+  const { ledger, write, file } = fixture(t, 'claude')
+  write('a', 1, 2)
+  write('b', 1, 3)
+  write('c', 2)
+  const current = ledger()
+  await current.refresh()
+  for (const name of ['a', 'b', 'c']) {
+    unlinkSync(file(name))
+    await current.refresh()
+    assert.equal(totalTokens(current.allTime('claude')), 600)
+    assert.equal(current.allTime('claude').calls, 3)
+  }
+  current.dispose()
+  assert.equal(totalTokens(ledger().allTime('claude')), 600)
+})
+
+test('a restored Claude path can hand off twice before the next save', async t => {
+  const { ledger, write, file } = fixture(t, 'claude')
+  write('a', 1, 2)
+  write('b', 1, 3)
+  write('c', 2)
+  const base = ledger()
+  await base.refresh()
+  base.dispose()
+  const current = ledger()
+  unlinkSync(file('a'))
+  await current.refresh()
+  write('a', 1, 2)
+  utimesSync(file('a'), new Date(now), new Date(now))
+  await current.refresh()
+  unlinkSync(file('a'))
+  await current.refresh()
+  current.dispose()
+  const reopened = ledger()
+  assert.equal(totalTokens(reopened.allTime('claude')), 600)
+  assert.equal(reopened.allTime('claude').calls, 3)
+})
+
+for (const source of ['claude', 'antigravity']) {
+  for (const reversed of [false, true]) {
+    test(source + ': concurrent writers with partially shared responses can lose both raw files, reversed=' + reversed,
+      { skip: source === 'antigravity' && !sqlite }, async t => {
+        const { ledger, write, file } = fixture(t, source)
+        write('a', 1, 2)
+        const a = ledger()
+        await a.refresh()
+        unlinkSync(file('a'))
+        write('b', 2, 3)
+        const b = ledger()
+        await b.refresh()
+        unlinkSync(file('b'))
+        for (const writer of reversed ? [b, a] : [a, b]) writer.dispose()
+        const current = ledger()
+        for (const scan of [false, true]) {
+          if (scan) await current.refresh()
+          assert.equal(totalTokens(current.allTime(source)), 600)
+          assert.equal(current.allTime(source).calls, 3)
+          assert.equal(current.allCacheCoverage(source).prompt, source === 'claude' ? 0 : 600)
+        }
+        const cmp = current.compareRecount(await current.recount(source), source)
+        assert.equal(cmp.lostTokens, 600)
+        assert.equal(cmp.lostCalls, 3)
+        assert.equal(current.sourceState().cacheOverlap, false)
+      })
+  }
+}
+
+test('Verify flags an older overlapping cache without inventing the cost of a missing response', async t => {
+  const { ledger, write, file, cache } = fixture(t, 'claude')
+  write('a', 1, 2)
+  const a = ledger()
+  await a.refresh()
+  a.dispose()
+  const archived = JSON.parse(readFileSync(cache)).claude.files[file('a')]
+  unlinkSync(file('a'))
+  unlinkSync(cache)
+  write('b', 2, 3)
+  const b = ledger()
+  await b.refresh()
+  b.dispose()
+  const index = JSON.parse(readFileSync(cache))
+  index.claude.files[file('a')] = archived
+  writeFileSync(cache, JSON.stringify(index))
+  unlinkSync(file('b'))
+  const current = ledger()
+  await current.refresh()
+  assert.equal(current.sourceState('all').cacheOverlap, true)
+  assert.match(historyNote(current, 'zh-CN', 'claude'), /重复响应/)
+  const raw = await current.recount('claude')
+  assert.match(verifyLine(current, raw, 'en-US', 'claude'), /overlap/)
+  write('a', 1, 2)
+  await current.refresh()
+  assert.equal(current.sourceState('claude').cacheOverlap, false)
+  assert.equal(totalTokens(current.allTime('claude')), 600)
+})
+
+test('an intact Codex log can correct a parent prefix from an older parser, even when the new share is partial', async t => {
+  const { file, cache, ledger } = fixture(t, 'codex')
+  const path = file('child')
+  const block = n => ({ input_tokens: 100 * n, cached_input_tokens: 80 * n, output_tokens: 10 * n, total_tokens: 110 * n })
+  const event = (i, n, last) => ({
+    type: 'event_msg', ordinal: i, timestamp: new Date(now + i).toISOString(),
+    payload: { type: 'token_count', info: { total_token_usage: block(n), last_token_usage: last } },
+  })
+  writeFileSync(path, [
+    { type: 'session_meta', payload: { id: 'child', forked_from_id: 'other', subagent_history_start_ordinal: 3 } },
+    event(2, 9, block(1)), event(3, 10, null), event(4, 11, block(1)),
+  ].map(x => JSON.stringify(x)).join('\n') + '\n')
+  const original = ledger()
+  await original.refresh()
+  original.dispose()
+
+  const disk = JSON.parse(readFileSync(cache, 'utf8'))
+  const old = disk.codex.files[path]
+  delete old.checksum
+  old.parserVersion = 6
+  old.partial = false
+  old.rawTokens = 1210
+  const day = Object.keys(old.days)[0]
+  old.totals = old.days[day] = { input: 220, cached: 880, output: 110, cacheWrite: 0, reasoning: 0, calls: 2 }
+  old.cacheDays[day] = 2
+  old.cachePrompt[day] = 1100
+  old.excludedReads = {}
+  writeFileSync(cache, JSON.stringify(disk))
+  for (const expected of [1210, 220]) {
+    const current = ledger()
+    assert.equal(totalTokens(current.allTime('codex')), expected)
+    await current.refresh()
+    assert.equal(totalTokens(current.allTime('codex')), 220)
+    assert.equal(current.sourceState('codex').scanErrors, 1)
+    current.dispose()
+  }
+  const saved = JSON.parse(readFileSync(cache, 'utf8')).codex.files[path]
+  assert.equal(saved.partial, true)
+  assert.equal(saved.rawTokens, 220)
+  assert.equal(saved.excludedReads[day], 80)
 })

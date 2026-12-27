@@ -63,7 +63,7 @@ test('an oversized log is skipped visibly instead of being read', async () => {
   }
 })
 
-test('P3-5: a session log symlink pointing outside $DSH_HOME is not followed', async () => {
+test('a session log symlink pointing outside $DSH_HOME is not followed', async () => {
   const h = home()
   const outside = mkdtempSync(join(tmpdir(), 'harden-outside-'))
   try {
@@ -220,8 +220,7 @@ test('a cache directory symlinked outside $DSH_HOME is never written through', a
 test('a directory with too many generations is bounded and still scans', async () => {
   const h = home()
   try {
-    // 2026-11-28 审查 P2-3：每代放不同金额，才验证得了「读到的是最新那一代」，
-    // 而不是随便读到某一代都得到同样的 115。
+    // 每代放不同金额，才能确认选中的是最新一代。
     for (let version = 1; version <= 20; version += 1) {
       const one = JSON.stringify({
         type: 'assistant/message',
@@ -244,8 +243,7 @@ test('a directory with too many generations is bounded and still scans', async (
 test('two generations of one session: the newer generation wins the tie', async () => {
   const h = home()
   try {
-    // 同一会话的两份日志一样长（lastSeq 相同）、金额不同：引擎服务的是版本号更高的那一代。
-    // 2026-11-28 复审：#dedupeSessions 原来按文件大小/名字挑主记录，v4 会压过 v5。
+    // 旧一代故意写得更大，确保选择依据是代号。
     const callWith = (input) => JSON.stringify({
       type: 'assistant/message',
       seq: 1,
@@ -398,5 +396,22 @@ test('a warm scan that reads nothing new does not rewrite the cache', async () =
     second.dispose()
   } finally {
     rmSync(h.root, { recursive: true, force: true })
+  }
+})
+
+test('a redirected cache leaf never takes over its parent or the host home', t => {
+  const home = mkdtempSync(join(tmpdir(), 'ledger-alias-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const parent = join(home, 'cache')
+  const cache = join(parent, 'dsh-go-token-usage')
+  mkdirSync(parent)
+  for (const target of [home, parent]) {
+    symlinkSync(target, cache, 'dir')
+    const other = join(target, 'index.json')
+    writeFileSync(other, 'unrelated')
+    const ledger = new UsageLedger({ home, externalSources: false })
+    ledger.dispose()
+    assert.equal(readFileSync(other, 'utf8'), 'unrelated')
+    rmSync(cache)
   }
 })

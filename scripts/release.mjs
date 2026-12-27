@@ -1,17 +1,8 @@
 #!/usr/bin/env node
-// Release helper: bump the version, commit, tag and push atomically. GitHub
-// Actions publishes to npm and creates the release from the tag.
-//
-//   node scripts/release.mjs 0.2.8
-//   node scripts/release.mjs 0.2.8 --dry-run          # preflight only, no changes
-//   node scripts/release.mjs 0.2.8 --branch main      # expected branch (default main)
-//
-// Safety model: every check runs BEFORE anything is written. The version bump,
-// commit, tag and push then happen as one sequence; the push is atomic, so the
-// remote never ends up with a tag but no branch (or vice versa). When a local
-// step fails after the bump, a rollback hint is printed.
+// Run from the repository root. The tag triggers the npm and GitHub releases.
+//   node scripts/release.mjs 0.4.4 --dry-run
 import { execFileSync } from 'node:child_process'
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -36,7 +27,6 @@ package.json, commits, tags and pushes branch + tag atomically.
   --dry-run        run every preflight check and print the plan; change nothing
   -h, --help       show this help`
 
-// ── arguments ───────────────────────────────────────────────────────────────
 const args = process.argv.slice(2)
 let version
 let branch = 'main'
@@ -59,12 +49,11 @@ if (help) {
   console.log(usage)
   process.exit(0)
 }
-if (version === undefined || !SEMVER.test(version)) {
+if (version === undefined || !SEMVER.test(version) || !version.split('.').map(Number).every(Number.isSafeInteger)) {
   fail(`invalid version: ${version ?? '(missing)'} — expected strict major.minor.patch (no leading zeros)\n\n${usage}`)
 }
-if (branch === undefined || branch === '' || !BRANCH.test(branch)) fail(`invalid branch name: ${branch}`)
+if (!branch || branch.startsWith('-') || branch === 'HEAD' || !BRANCH.test(branch)) fail(`invalid branch name: ${branch}`)
 
-// ── git helpers (always run inside this repository, never in the caller's cwd) ─
 function git(argv, options = {}) {
   try {
     return execFileSync('git', argv, { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options })
@@ -87,37 +76,29 @@ function isAncestor(rev, ancestorOf) {
   }
 }
 
-// ── preflight: repository root ──────────────────────────────────────────────
-// package.json is resolved from the script location, so it is only safe when the
-// caller is standing in this same worktree. Otherwise git would act on a
-// different repository than the file we bump.
-let cwdTop = null
-try {
-  // Deliberately run in the caller's cwd: this is the check that catches running
-  // the script from a different repository.
-  cwdTop = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-    cwd: process.cwd(),
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim()
-} catch {
-  cwdTop = null
-}
-if (cwdTop === null || realpathSync(cwdTop) !== realpathSync(repoRoot)) {
-  fail(`refusing to release: run this script from the repository root (${repoRoot}), not from "${process.cwd()}"`)
+if (realpathSync(process.cwd()) !== realpathSync(repoRoot)
+  || realpathSync(git(['rev-parse', '--show-toplevel']).trim()) !== realpathSync(repoRoot)) {
+  fail('refusing to release: run this script from the repository root (' + repoRoot + ')')
 }
 
-// ── preflight: branch, worktree, version, changelog, tags ───────────────────
+const initialHead = git(['rev-parse', 'HEAD']).trim()
 const currentBranch = git(['rev-parse', '--abbrev-ref', 'HEAD']).trim()
 if (currentBranch !== branch) {
   fail(`refusing to release from branch "${currentBranch}": releases run on "${branch}".
 Check out that branch first, or pass --branch <name> to declare the expected branch.`)
 }
 
-const dirty = git(['status', '--porcelain']).trim()
+const status = () => git(['status', '--porcelain', '--untracked-files=normal']).trim()
+const dirty = status()
 if (dirty !== '') {
   fail('working tree is not clean; commit the changes before releasing:\n' + dirty)
 }
+
+for (const file of [pkgPath, changelogPath]) {
+  const info = lstatSync(file, { throwIfNoEntry: false })
+  if (!info?.isFile() || info.nlink !== 1) fail('release requires a regular file with a single link: ' + file)
+}
+git(['ls-files', '--error-unmatch', '--', 'package.json', 'CHANGELOG.md'])
 
 let pkg
 try {
@@ -127,7 +108,7 @@ try {
 }
 const previous = String(pkg.version ?? '')
 const previousParts = SEMVER.test(previous) ? previous.split('.').map(Number) : null
-if (previousParts === null) fail(`package.json has a non-semver version: ${previous}`)
+if (previousParts === null || !previousParts.every(Number.isSafeInteger)) fail(`package.json has a non-semver version: ${previous}`)
 const nextParts = version.split('.').map(Number)
 const order = nextParts[0] - previousParts[0] || nextParts[1] - previousParts[1] || nextParts[2] - previousParts[2]
 if (order === 0) fail(`package.json is already at ${version}`)
@@ -140,11 +121,11 @@ try {
   fail('CHANGELOG.md is missing; add a "## <version>" section before releasing')
 }
 const changelogLines = changelog.split(/\r?\n/)
-const heading = changelogLines.findIndex((line) => line.trim() === `## ${version}`)
+const heading = changelogLines.findIndex((line) => line === `## ${version}`)
 if (heading === -1) fail(`CHANGELOG.md has no "## ${version}" section; add it before releasing`)
 let sectionEnd = changelogLines.length
 for (let i = heading + 1; i < changelogLines.length; i += 1) {
-  if (/^##\s/.test(changelogLines[i])) { sectionEnd = i; break }
+  if (/^## /.test(changelogLines[i])) { sectionEnd = i; break }
 }
 if (changelogLines.slice(heading + 1, sectionEnd).join('\n').trim() === '') {
   fail(`CHANGELOG.md section "## ${version}" is empty; describe the release before releasing`)
@@ -163,11 +144,10 @@ if (remoteHeadLine !== '') {
   const remoteHead = remoteHeadLine.split(/\s+/)[0]
   if (!isAncestor(remoteHead, 'HEAD')) {
     fail(`local branch "${branch}" is behind or diverged from origin/${branch}.
-Run "git pull --rebase origin ${branch}" (or reset to origin/${branch}) and try again.`)
+Review the upstream changes, update your branch and try again.`)
   }
 }
 
-// ── plan / mutate ───────────────────────────────────────────────────────────
 const pushArgs = ['push', '--atomic', 'origin', `HEAD:refs/heads/${branch}`, `refs/tags/v${version}`]
 if (dryRun) {
   console.log(`[dry-run] repository: ${repoRoot}`)
@@ -184,23 +164,38 @@ let written = false
 let committed = false
 let tagged = false
 try {
+  if (git(['rev-parse', 'HEAD']).trim() !== initialHead || git(['branch', '--show-current']).trim() !== branch || status()) {
+    fail('the checkout changed during preflight, please review the new state')
+  }
   pkg.version = version
   writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n')
   written = true
-  gitRun(['add', 'package.json'])
-  gitRun(['commit', '-m', `Release ${version}`])
+  gitRun(['commit', '--only', '-m', 'Release ' + version, '--', 'package.json'])
   committed = true
+  if (git(['rev-parse', 'HEAD^']).trim() !== initialHead || git(['branch', '--show-current']).trim() !== branch
+    || git(['diff', '--name-only', initialHead, 'HEAD']).trim() !== 'package.json'
+    || JSON.parse(git(['show', 'HEAD:package.json'])).version !== version || status()) {
+    throw new Error('unexpected changes during commit, check the working tree before tagging')
+  }
   gitRun(['tag', '-a', `v${version}`, '-m', `dsh-go-token-usage ${version}`])
   tagged = true
   console.log(`Pushing branch ${branch} and tag v${version} atomically…`)
   gitRun(pushArgs)
 } catch (error) {
   console.error(`\nrelease failed: ${error.message}`)
-  console.error('\nThe remote was NOT changed (the push is atomic). To undo the local steps:')
-  if (committed) console.error(`  git reset --hard HEAD~1        # drop the local "Release ${version}" commit (version bump only)`)
-  else if (written) console.error('  git restore package.json       # undo the local version bump')
-  if (tagged) console.error(`  git tag -d v${version}`)
-  console.error('Then fix the reported problem and run the script again.')
+  if (tagged) {
+    // A network failure can lose the acknowledgement of a successful atomic push.
+    console.error('Check origin before retrying. Keep the local release commit and tag until verified.')
+    console.error('  git ls-remote origin refs/heads/' + branch + ' refs/tags/v' + version)
+    console.error('  git rev-parse HEAD refs/tags/v' + version)
+    console.error('If both refs are missing or unchanged upstream, retry the same push from this commit:')
+    console.error('  git ' + pushArgs.join(' '))
+  } else if (committed) {
+    console.error('No push attempted. Inspect the local release commit with git show HEAD.')
+  } else if (written) {
+    console.error('No push attempted. Inspect git diff HEAD -- package.json before restoring the version bump.')
+    console.error('  git restore --source=HEAD --staged --worktree -- package.json')
+  }
   process.exit(1)
 }
 

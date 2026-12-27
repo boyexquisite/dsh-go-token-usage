@@ -2,105 +2,67 @@
 
 [中文](README.md) | English
 
-Native multi-client token usage for the [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) phone app: a status strip above the composer, a panel in the chat's Plugins tab, a note under every reply, and a generated usage card. Counts local DSH session logs by default and optionally adds **Codex CLI**, **Antigravity CLI** and **Claude Code** local history with unified totals, per-client filtering, and client share breakdown. The strip also ends with DeepSeek's peak/off-peak tag, and a price-table panel comes with it. Every number comes from local logs — no network at runtime, no estimates.
+View token usage in the Plugins tab of [dsh-go](https://github.com/ccch1mneyyy/dsh-Go). The plugin starts with the current host's DSH sessions. You can also enable **Codex CLI, Antigravity CLI and Claude Code** individually. The panel, composer strip and per-turn notes all use local data.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg" width="300" alt="The panel in the app's Plugins tab">
+  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg" width="270" alt="Where to find the panel in the app">
+  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/preview.en.png" width="356" alt="Usage card with sample data for four clients">
 </p>
 
-The generated usage card (sample data):
+## Install or upgrade
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/preview.png" width="260" alt="Generated usage card (sample data)">
-</p>
-
-## Features
-
-| Where | What |
-|---|---|
-| Status strip | `Today 245M · off-peak` (or `Chat 0 · today 0 · peak` when it fits the 24-char cap) — the tail is DeepSeek's peak/off-peak tag (the icon swaps between coin and warning); tap to open the panel |
-| Panel | Client dropdown for All, DSH and detected, enabled clients; all time / client share / this chat (DSH) / today / last 7 days / last 30 days, hit rate, daily average, days covered, today's models labelled official / relay / subscription / Codex / Antigravity / Claude |
-| Peak rate panel | Current tier, next switch, and flash / pro prices for input / cache hit / output (CNY in the zh UI, USD in the en UI) |
-| Turn note | Tokens and cache hits of each reply (just tokens when a relay reports no cache counters at all) |
-| Generate image | Draws a portrait card on the host and shows it at the bottom of the panel (a placeholder until you generate it) — screenshot to share (needs `python3` + Pillow) |
-| Verify | Re-counts the raw logs and compares with the panel |
-
-## Install
+Run these commands on the DSH Web host as the user that runs the engine. Install `dsh` and `pnpm` first.
 
 ```sh
-npx dsh-go-token-usage install
+npx dsh-go-token-usage@latest install
+npx dsh-go-token-usage@latest status
 ```
 
-or straight into a profile:
+Switch hosts or reopen the app to reload the plugin list. Restart DSH Web after a code or bridge update. Explicitly disabled plugins stay disabled until you enable them in the plugin manager.
 
-```sh
-dsh plugin --profile web add dsh-go-token-usage
-```
+- The phone's built-in engine includes the bridge. SSH hosts need a bridge and the installer can fetch it. DSH Remote connections do not display native plugins.
+- With a bridge in place, run `dsh plugin --profile web add dsh-go-token-usage` or use the installer's `plugin` command. Use `bridge` for the bridge alone and `install --no-bridge` to skip it.
+- Preview changes with `install --dry-run`. The default `--profile` is `web`. Use `--from` for an npm spec, tarball or directory. Local directories are copied to `$DSH_HOME/dsh-go/plugins/dsh-go-token-usage` before registration.
+- The installer checks each file from the [pinned bridge release](https://github.com/ccch1mneyyy/dsh-Go/tree/a043d6df6afbe773ac643c2e166096b5beec5675/runtime/bridge/dsh-go-bridge) against its SHA-256 digest. It backs up and migrates the unmodified previous release while preserving custom and separately installed bridges. If an older bridge returns HTTP 400 on DSH 0.3, check `status`. Use `bridge --force` only if you intend to replace local changes. The installer keeps `dsh-go-bridge.bak-<timestamp>` and attempts to restore it on registration failure. It always leaves the phone's built-in bridge in place.
 
-On a remote host (server / PC) prefer the installer above, or install the dsh-go bridge first — without it the native surfaces are not rendered. Re-running the installer upgrades an older install; `--force` reinstalls. Then switch hosts (or reopen the app) once so it re-reads the plugin inventory.
+## Select clients
 
-The installer also accepts three subcommands — `bridge` (bridge only), `plugin` (plugin only), `status` (show what is installed) — and the flags `--profile <name>`, `--from <npm spec/tarball/dir>`, `--no-bridge`, `--force`, `--dry-run` (print the plan only). **`--force` overwrites installed files (including local hardening applied to the bridge), so avoid it unless you really need it** — before reinstalling the bridge it backs the old one up to `<bridgeDir>.bak-<timestamp>`, lists files that differ from the pin, and restores it if the swap fails. The phone engine's built-in bridge (when `/etc/dsh-app/runtime.json` exists) is never replaced by `--force`.
+Initially the plugin checks external log directories for existence and access. Expand **Multi-client usage** or the detection prompt to choose clients. **Enable all** also covers clients detected later. Upgrades keep saved choices. If you enabled only Codex and Antigravity before, you can now enable Claude separately.
 
-## Notes
+| Client | Default log location | Directory override |
+|---|---|---|
+| DSH | `$DSH_HOME/sessions/` | `DSH_HOME` sets the engine home |
+| Codex CLI | `${CODEX_HOME:-~/.codex}/sessions/**/*.jsonl` | `DSH_TOKEN_USAGE_CODEX_DIR` |
+| Antigravity CLI | `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/conversations/*.db` | `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR` |
+| Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/**/*.jsonl` | `DSH_TOKEN_USAGE_CLAUDE_DIR` |
 
-- **Needs the dsh-go bridge**: native surfaces only render on hosts that serve it — the phone's own engine ships it; for a remote host run `npx dsh-go-token-usage install` (the installer downloads the bridge from upstream GitHub). **DSH Remote** connections do not show them.
-- **Re-read after install**: switch hosts in the app (or reopen it). Manifest changes are picked up automatically; changes under `lib/` need an engine restart.
-- **Generate image**: needs `python3` + Pillow and a CJK font on the host (set `DSH_TOKEN_USAGE_PYTHON` to an absolute path if it lives somewhere unusual; like PATH lookups, the override must not be writable by another user, and a relative path is ignored) (Noto CJK / WenQuanYi / Microsoft YaHei / PingFang; with no CJK font at all it automatically draws the English labels instead of tofu). It tells you when Python/Pillow is missing. Drawing is deferred, so a slow render does not lose the tap. The card shows only in the chat that generated it; PNGs stay in the package's `assets/` (latest three kept, and images other chats are still showing are protected). There is no long-press save in the app, so screenshot it.
-- **This host only (optional multi-client sources)**: counts this `$DSH_HOME` by default; other hosts count separately. Subagents count in the windows and total, not in "this chat". External sources (**Codex CLI**, **Antigravity CLI** and **Claude Code**) are **opt-in**: before enabling, the panel lists the default paths and supports individual or group opt-in (or opt in via `DSH_TOKEN_USAGE_SOURCES=all|codex,antigravity,claude` / plugin options). Once enabled, the client filter and client share breakdown appear; "This chat" always keeps DSH session semantics and uninstalled clients are hidden.
-- **Detection** checks local history directories. Existing choices stay in effect after upgrade. Enable Claude under Manage clients if it was absent from your saved choices. Previously counted history remains visible after files disappear. Expand Quick actions to copy statistics, generate an image, verify totals or refresh.
-- **Custom directories & environment variables**: Codex defaults to `${CODEX_HOME:-~/.codex}/sessions/**/*.jsonl` (override with `DSH_TOKEN_USAGE_CODEX_DIR`); Antigravity defaults to `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/conversations/*.db` (override with `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR`), opened strictly read-only with WAL compatibility so running clients are unaffected. Claude Code reads `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/**/*.jsonl` (override with `DSH_TOKEN_USAGE_CLAUDE_DIR`).
-- **Explicit status boundaries**: the panel and share table separate "No data", "Read failed", "Zero", and "Not detected". A corrupt file, unreadable external folder, or host without built-in `node:sqlite` only flags that source and never breaks the plugin.
-- **First run takes a few seconds**: the initial scan of existing sessions takes about 5–10 s depending on log size; numbers appear shortly after. The first cold scan reads each zstd log file whole (decompression itself is streamed), so the memory peak is about the size of the largest single log file (the per-file cap defaults to 128MB).
-- **The panel names data gaps**: unreadable directories show "N dir(s) unreadable — new logs may be missing"; damaged cache records show "N cache record(s) corrupt — history may be incomplete".
-- **Cache hit rate** uses cache reads divided by all input (uncached, read and written) from calls with usable cache counters. Rates show up to two decimal places. Partial coverage displays “Reported hit rate” and the number of reporting calls out of all calls. With no known input the rate is “—”. If older mixed records cannot be reconstructed, their reads and input are both excluded from the rate. Token totals stay intact.
-- **Logs can vanish without zeroing history**: everything the plugin has read is kept in its own cache, so cleaning up logs or deleting a chat keeps the numbers and the panel says "N log(s) gone — history kept from cache". Logs that vanished before the plugin ever read them (for example, cleaned up before installing) cannot be recovered; the panel then says "No session logs here — live calls only" instead of silently showing 0. Switching `$DSH_HOME` means a different ledger; days follow the host's local time zone.
+Without a saved choice you can set `DSH_TOKEN_USAGE_SOURCES=codex,claude` or `all` before starting the engine. The client menu lists enabled clients with detected or retained data. Choose **All** for their shares of lifetime usage. Disabling a client removes its contribution from totals and keeps its local history. Engines sharing a `DSH_HOME` share saved choices. The plugin rechecks them before copying or exporting. **This chat** always refers to the current DSH session. Subagents contribute to time windows and lifetime totals.
 
-## Compatibility
+## Read the numbers
 
-- Plugin host half: DSH `^0.3.0-rc.2` (`assistant/attempt`, `message.source`, `session/end-seed` log fields remain compatible back to `0.2.1-rc.2`); tested on DSH `0.3.0-rc.2`;
-- the native surfaces additionally need the dsh-go bridge (verified against `dsh-go-bridge` 0.4.0): the phone's own engine ships it, the installer adds it to a remote host;
-- Node 22.19+ (uses the `zlib` zstd decoder; the Antigravity CLI adapter additionally uses built-in `node:sqlite`; DSH 0.3 itself requires Node 24.9+);
-- native surfaces do not show over DSH Remote connections (app limitation).
+- **Tokens** add up uncached input, cache reads, cache writes and output. Reasoning already included in output is counted once. Today and the 7-day and 30-day windows follow the host's local date. Daily averages use days with records.
+- **Hit rate** is `cache reads ÷ (uncached input + cache reads + cache writes)` for calls reporting the required counters. The panel shows up to two decimal places and preserves the distinction between very small values and zero, or near-total and complete hits. With partial coverage, see **Reported hit rate** and **Reported / calls**. Calls with an unknown denominator contribute to usage but are excluded from both sides of the rate. A dash means no usable denominator.
+- Open **Quick actions** for **Copy stats**, **Create card**, **Verify** and **Refresh**. In dsh-go 1.9.2, buttons fit two per row from 284 dp of usable space at the default text size. Narrow panels and large text can trigger a single column. Copied text includes full counts, cache reads and the denominator. Each image belongs to its chat and filter. Take a screenshot to save it. Older bridges may initially show a placeholder.
+- **Verify** rereads the selected logs and compares token categories, calls, days, models and cache coverage per session. Retained history from missing or shortened logs appears separately. If logs change during verification, retry after they settle. Long checks continue in the background and update the open panel when complete.
+- The strip and notes show chat, daily and per-turn usage. If the price label would displace a count, the icon still shows the rate period. The price panel uses Beijing time with a 2026–2027 holiday calendar. The price table is a local snapshot. See [DeepSeek pricing](https://api-docs.deepseek.com/quick_start/pricing/) for current rates.
 
-## Special environments (rooted Android / proot / wireless debugging)
+## Data and privacy
 
-- **proot / Android FUSE**: `readdir`'s `d_type` is unreliable there (a regular file can be reported as a symlink), so the scan always confirms types with `stat` and follows symlinks inside the configured root (including a symlinked `$DSH_HOME/sessions` or external root itself, while rejecting internal symlinks that escape outside); when a filesystem has no usable ctime the scan falls back to mtime + size.
-- **Root**: the plugin only reads/writes session logs and its cache under `$DSH_HOME`; no network, no credentials. Cache files are `0600`, the cache directory `0700`. Running the installer as root prints a reminder to make sure the DSH engine runs as the same user, otherwise it may not be able to read what was installed.
-- **Wireless debugging / ADB**: installing through `adb shell` or a root shell can leave files owned by another user; run `dsh plugin --profile web add …` as the engine's user instead. The plugin listens on no port and exposes no service.
-- **Installer supply chain**: the bridge is downloaded from a pinned commit and every file is checked against an embedded SHA-256; a custom `DSH_GO_BRIDGE_REF` (must be a 40-char commit SHA) is refused unless `DSH_GO_BRIDGE_ALLOW_UNPINNED=1` is also set to acknowledge skipping hash verification; `dsh`/`pnpm` are resolved only from non-world-writable PATH directories.
-- **Hostile files**: a session path that is a FIFO, a device, a huge file or a symlink to one is skipped safely (128MB per log, 32MB per line, 64MB cache caps), so it cannot hang the engine or exhaust memory; the panel says why something was skipped.
-- **Read-only filesystem / no permission**: readable sessions still count; a cache that cannot be written only costs a rescan, the panel keeps working.
-- **Root and app uid mixed**: a cache owned by another user is reported ("cache owner mismatch — history may be incomplete") and is never overwritten; the installer does not change ownership (running as root only prints a warning): run the engine as the same user that installed the plugin, or `chown -R` the files yourself.
-- **No HOME / no passwd entry**: `$DSH_HOME` → `HOME` → `USERPROFILE` → `os.homedir()` → cwd, so the plugin never fails to mount; setting `DSH_HOME` explicitly is still recommended on Android.
-- **ADB / local-directory install**: `--from <dir>` is copied to `$DSH_HOME/dsh-go/plugins/<name>` before installing, so the engine is never pointed at an npx cache, ADB temp directory or private directory through a `link:`.
-- **Android without /tmp**: image temporary files fall back to a `tmp/` under the cache dir; the 20s poll does not rewrite the cache when nothing changed (battery/fuse friendly).
-- **Windows**: the installer does not support Windows (it only executes `.exe`/`.com`, not the `.cmd`/`.bat`/extensionless shims npm creates, and exits with an error). Use WSL to install, or copy the package directory to `$DSH_HOME/dsh-go/plugins/<name>` and run `dsh plugin --profile web add <dir>` manually.
-- **`DSH_HOME` must not point at pseudo filesystems**: `/proc`, `/sys` and `/dev` reject ordinary mkdir and Node's recursive mkdir can spin forever there; the installer detects this and fails fast with a message — use a normal directory.
+The plugin runs offline. It reads external logs only for enabled clients and stores no chat text or credentials. Local settings, counts, timestamps, model names, file paths and deduplication identifiers live under `$DSH_HOME/cache/dsh-go-token-usage/`. Each host and DSH home has a separate ledger. Previously recorded usage can survive log deletion. The plugin cannot recover logs that disappeared before the first scan without a cache.
 
-## Privacy
+Large histories may take time to scan after installation or a parser upgrade. Open panels check for changes every 20 seconds. **Refresh** retries failed reads, including indexes whose access permissions have been restored. The UI distinguishes absent data, recorded zero usage, cached history, partial results and read failures.
 
-The plugin checks for client directories before opt-in. Enabled sources read local session logs and keep aggregate counts, timestamps, model names, file metadata and deduplication IDs in the local cache. Chat text and credentials are never saved by the plugin. Runtime statistics do not use the network.
+Image generation requires Python 3 and Pillow on the host. Set `DSH_TOKEN_USAGE_PYTHON` to a trusted interpreter's absolute path if needed. English labels are used when a Chinese font is unavailable. The plugin rotates the last three cards under `assets/` and protects cards displayed in other chats. Only the placeholder ships with the package.
 
 <details>
-<summary>Details and known limits</summary>
+<summary>Accounting and compatibility</summary>
 
-- Unified totals: every source normalizes to `tokens = uncached input + cache reads + cache writes + output`; hit rate = cache reads ÷ prompt tokens; reasoning tokens stay inside output and are never added twice:
-  - **DSH**: matches the engine's own `tokenUsage` projection;
-  - **Codex CLI**: computes monotonic deltas from `event_msg` (`payload.type = "token_count"`) `total_token_usage` (deduplicating repeated emissions, ignoring compaction context-only echoes, handling cumulative rollbacks and forked/subagent prefixes), splits `cached_input_tokens` out of `input_tokens`, and reads model names from `turn_context`;
-  - **Antigravity CLI**: opens `conversations/*.db` strictly read-only via Node's built-in `node:sqlite` (WAL-safe, zero native deps), decodes Protobuf `ModelUsageStats` in `gen_metadata` (where `cache_read_tokens` is disjoint from uncached `input_tokens`, and `thinking` + `response` are already inside `output_tokens`), maps per-call timestamps from `steps.metadata` via `response_id` with deduplication, and tracks both `.db` and `.db-wal` stamps for incremental rescans;
-  - **Claude Code** reads assistant usage in project and subagent logs, counts cache reads and creation separately, and deduplicates repeated message IDs within and across files.
-- Retried/failed model calls count too (the engine counts them): the last usage sample of that `assistant/attempt` stream; a re-settlement of the same turn+step replaces the previous one, while a settlement after `llm/retry-started` is a new call; compaction summaries are not counted (the engine does not count them either);
-- "This chat" counts the session itself; subagent calls count in the windows and the total;
-- Fork/seed logs skip the inherited prefix (the `session/end-seed` marker), so nothing is counted twice; if the parent's own log is gone from this host, that prefix is not restored;
-- Sessions are deduplicated by id: moving/copying `$DSH_HOME`, or one session appearing in two project directories, counts once;
-- The scan never trusts `readdir`'s `d_type` (Android proot/FUSE can report a regular file as a symlink): types come from `stat` and symlinks inside the configured root (including a symlinked root itself) are followed while internal escaping symlinks are refused, so proot environments count normally;
-- Logs are parsed zstd-frame by zstd-frame as a stream: decompressed memory stays bounded (the compressed file itself is read whole) and huge single frames are decoded incrementally;
-- A relay that omits cache counters shows a dash instead of a fake 0%; unreported reasoning shows a dash too;
-- The first run scans existing sessions (~5–10 s, depending on log size), then only changed files are read; the cache in `$DSH_HOME/cache/dsh-go-token-usage/index.json` holds numbers, model names, local session-file paths and live calls not yet flushed to disk;
-- Each session prefers its newest format generation, but when that one is empty, shorter than what was already counted, or unreadable, the more complete one is kept so history never drops to zero (the panel then says "N log(s) unreadable"); when both `.jsonl` and `.jsonl.zstd` exist for the same version the newer file wins; older generations are never double-counted, and uncompressed logs (`compression: none`) are read too;
-- History read before a log disappeared stays counted and is flagged as missing from disk (the panel and Verify both say so); the DSH cache format is v11 (`index.json`, reading v6–v10 for compatibility and staying read-only on newer versions; external sources use `external-index.json` v1); a host timezone change re-reads the logs into the right days;
-- Verify re-counts every log and compares per session: `Verified · …` when it matches; cached history whose log is gone is named separately (`N log(s) gone`) instead of a fake diff; with no session log folder at all it reports `Verify skipped`; only a real unexplained amount shows `Diff … tokens`.
-- Verify compares input, cache reads and writes, output, reasoning and cache reporting coverage per session. It flags differences even when total tokens and call counts match.
+- DSH follows engine settlement rules across JSONL and zstd log generations. A later settlement for one attempt replaces the earlier value. Separately billed retries count. Inherited prefixes and compaction summaries are excluded. Session copies count once. Missing cache denominators in older indexes can be recovered from readable logs or matching day and turn breakdowns.
+- Codex combines cumulative and per-call `token_count` samples to handle status echoes, counter resets and forked histories. Cached input is split out of inclusive input. If a fork lacks a first-call sample and its totals could include copied history, the plugin keeps the confirmed increment, flags the log as partial and excludes that call from the hit rate.
+- Antigravity reads `gen_metadata` via read-only `node:sqlite` with active WAL support. If a nonempty WAL has no shared memory file, the plugin keeps the last reading and retries later. Missing SQLite support affects only this client.
+- Claude merges streaming snapshots per response. It uses total cache creation when available and sums the two TTL counters otherwise. Antigravity and Claude deduplicate responses across files. If a block lacks its message ID, Claude uses unambiguous request IDs or block UUIDs from the logs to match it. The index stores digests of these identifiers. Conflicts are flagged as partial. Exports without stable IDs may still contain undetectable duplicates.
+- DSH uses `index.json` v11 and reads v6–v10. External clients use `external-index.json` v1 with settings in `external-config.json`. Newer formats and files belonging to a different user are protected from replacement.
+- The plugin requires Node 22.19+ and a compatible DSH host. The tested DSH `0.3.0-rc.2` package declares Node `^24.22.3 || >=26.13.1`. On Android proot and FUSE the scanner checks actual file types and supports links within the log root. Set `DSH_HOME` to an ordinary writable directory. Use WSL on Windows because the installer cannot execute `.cmd` or `.bat` shims directly.
 
 </details>
 
@@ -111,19 +73,20 @@ dsh plugin --profile web remove dsh-go-token-usage
 ```
 
 <details>
-<summary>Development / releasing</summary>
+<summary>Development and releases</summary>
 
 ```sh
+npm install
 npm test
 node "$DSH_HOME/skills/dsh-go-plugin/kit/bin/check.mjs" "$PWD" --load
-node scripts/release.mjs <version> --dry-run   # run every preflight check and print the plan; change nothing
-node scripts/release.mjs <version>             # bump + tag + atomic push; Actions publishes to npm and creates the release
+node scripts/release.mjs <version> --dry-run
+node scripts/release.mjs <version>
 ```
 
-The release script refuses a dirty worktree (commit everything first) and preflights the repository root, the current branch (`main` by default, `--branch` to declare another), a strictly higher version (no downgrade, no leading zeros), a non-empty `## <version>` CHANGELOG section, local/remote tag collisions and a local branch that is behind or diverged from origin. Failures happen before anything is written and print a rollback hint; the push is atomic, so a failure never leaves a tag without its branch on the remote.
+`npm test` starts with reference and inode identity checks. The release script requires a clean worktree, a higher version, a nonempty changelog entry and an unused tag. It checks the branch against the remote and pushes the commit and tag atomically. The default branch is `main`, configurable with `--branch`. GitHub Actions publishes the npm package and GitHub Release.
 
 </details>
 
 ## License
 
-MIT. The installer downloads `dsh-go-bridge` on demand from the upstream [ccch1mneyyy/dsh-Go](https://github.com/ccch1mneyyy/dsh-Go); this repository does not redistribute it.
+[MIT](LICENSE). The installer downloads the bridge from [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go).

@@ -88,3 +88,15 @@ test('UTC+8 conversion and switch search stay within the Date range', () => {
     if (ms >= end || !Number.isFinite(ms)) assert.equal(data.next, '—')
   }
 })
+
+test('current day and next price show Beijing time and never count down to a premature zero', () => {
+  const start = cst(2027, 1, 4, 9, 0)
+  assert.match(peakPanelData(start - 1, 'en').next, /<1m/)
+  assert.match(peakPanelData(start - 59_000, 'zh').next, /<1m/)
+  assert.match(peakPanelData(start - 60_000, 'en').next, / 1m /)
+  assert.match(peakPanelData(start - 61_000, 'en').next, / 2m /)
+  assert.match(peakPanelData(start, 'en').day, /UTC\+8/)
+  assert.match(peakPanelData(start, 'zh').day, /北京时间/)
+  assert.match(peakPanelData(cst(2027, 2, 4, 18, 0), 'zh').next, /2\/15 09:00/)
+  assert.match(peakPanelData(cst(2028, 1, 3, 10, 0), 'zh').day, /节假日表未更新/)
+})

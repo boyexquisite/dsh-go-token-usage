@@ -1,14 +1,8 @@
-// What gets cleaned before publishing, and whether the local image cache keeps the
-// cards other chats are still showing.
-//
-// Isolation: every test here works on a throwaway copy of the package, so the real
-// repository assets/ directory is never written to. `node --test` runs files in
-// parallel; rendering into the repo assets from a test used to race the other
-// image tests (prune deleting a card another file had just written).
+// Use a throwaway copy so parallel card renders never touch the active plugin.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -23,7 +17,6 @@ const NOW = Date.now()
 
 /**
  * Assets are as much of an input as the code: start from the real ones.
- * 2026-11-28 审查 P2-3：原来只比名字，同名文件的内容被改掉也发现不了；现在连内容哈希一起比。
  */
 const repoAssets = () =>
   readdirSync(REAL_ASSETS)
@@ -33,7 +26,7 @@ const repoAssets = () =>
 /** A throwaway copy of the package (lib + scripts + assets + manifest). */
 function tempPackage() {
   const root = mkdtempSync(join(tmpdir(), 'dsh-assets-pkg-'))
-  for (const entry of ['lib', 'scripts', 'assets', 'package.json']) {
+  for (const entry of ['lib', 'bin', 'scripts', 'assets', 'package.json', 'cordis.patch.yml', 'README.md', 'README.en.md', 'LICENSE', 'CHANGELOG.md']) {
     cpSync(join(PKG, entry), join(root, entry), { recursive: true })
   }
   return root
@@ -96,6 +89,9 @@ test('npm pack never includes local usage images', () => {
   const root = tempPackage()
   try {
     writeFileSync(join(root, 'assets', 'usage-20261112-120000-abc123.png'), Buffer.from('png'))
+    writeFileSync(join(root, 'lib', 'local.js'), 'local')
+    writeFileSync(join(root, 'lib', 'sources', 'draft.js'), 'unreleased')
+    writeFileSync(join(root, 'bin', 'debug.mjs'), 'debug')
     const out = execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: root, encoding: 'utf8' })
     const json = parsePackJson(out)
     const entries = Array.isArray(json) ? json : Object.values(json)
@@ -103,6 +99,8 @@ test('npm pack never includes local usage images', () => {
     assert.ok(entry, `npm pack --json output has no entry with files: ${out}`)
     const files = entry.files.map((file) => file.path)
     assert.equal(files.some((path) => /assets\/usage-/.test(path)), false, files.join(','))
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    assert.deepEqual(files.sort(), ['package.json', ...manifest.files].sort())
     assertRepoUntouched(before)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -139,4 +137,80 @@ test('prune keeps images other chats are still showing', { skip: !canRender() &&
     rmSync(root, { recursive: true, force: true })
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+test('parallel exports keep every visible card and the last tap wins in one chat', { skip: !canRender() }, async t => {
+  const root = tempPackage()
+  const home = mkdtempSync(join(tmpdir(), 'assets-concurrency-'))
+  mkdirSync(join(home, 'sessions'))
+  let panel
+  let dispose
+  const ctx = {
+    on() {},
+    effect(fn) { dispose = fn() },
+    inject(_, fn) { fn(ctx) },
+    dshGo: { panel(id, item) { if (id === 'usage') panel = item }, strip() {}, turnNote() {} },
+  }
+  t.after(() => {
+    dispose?.()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  })
+  const { apply } = await import(pathToFileURL(join(root, 'lib', 'index.js')).href)
+  apply(ctx, { home, externalSources: false })
+  await panel.actions.refresh({}, {}).result()
+  const tap = sessionId => panel.actions.export({ sessionId }, { locale: 'zh-CN' })
+  const file = effects => effects.find(e => e.type === 'patch').data.imageSrc.slice('asset:'.length)
+  const chats = ['a', 'b', 'c', 'd', 'e']
+  const cards = (await Promise.all(chats.map(id => tap(id).result()))).map(file)
+  assert.equal(new Set(cards).size, chats.length)
+  const old = tap('repeat')
+  const running = tap('repeat').result()
+  const last = tap('repeat')
+  const latest = file(await last.result())
+  assert.deepEqual(await old.result(), [])
+  assert.deepEqual(await running, [])
+  assert.deepEqual(images(root).sort(), [...cards, latest].sort())
+})
+
+test('the renderer publishes no asset for invalid output or a failed process', { skip: !canRender() }, async t => {
+  const root = tempPackage()
+  const home = mkdtempSync(join(tmpdir(), 'assets-output-'))
+  mkdirSync(join(home, 'sessions'))
+  const ledger = new UsageLedger({ home, externalSources: false })
+  t.after(() => {
+    ledger.dispose()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  })
+  const { renderUsageImage } = await import(pathToFileURL(join(root, 'lib', 'render.js')).href)
+  for (const ending of ['print({"width":1})', 'print(\'{"width":1,"height":2}\')', 'raise SystemExit(1)']) {
+    writeFileSync(join(root, 'scripts', 'render.py'), [
+      'import sys',
+      'with open(sys.argv[2], "wb") as f: f.write(b"unfinished" * 100)',
+      ending,
+    ].join('\n'))
+    await assert.rejects(renderUsageImage({ ledger, locale: 'en-US' }))
+    assert.deepEqual(images(root), [])
+  }
+})
+
+test('a symlinked assets root cannot redirect card publishing to the package root', { skip: !canRender() }, async t => {
+  const root = tempPackage()
+  const home = mkdtempSync(join(tmpdir(), 'assets-loop-'))
+  const ledger = new UsageLedger({ home, externalSources: false })
+  t.after(() => {
+    ledger.dispose()
+    for (const dir of [root, home]) rmSync(dir, { recursive: true, force: true })
+  })
+  const { renderUsageImage, safeEnsureDir } = await import(pathToFileURL(join(root, 'lib', 'render.js')).href)
+  const assets = join(root, 'assets')
+  rmSync(assets, { recursive: true })
+  symlinkSync('.', assets, 'dir')
+  await assert.rejects(renderUsageImage({ ledger, now: NOW }), /assets-dir-outside-package/)
+  assert.equal(images(root).length, 0)
+  const alias = join(home, 'alias')
+  symlinkSync('/proc', alias, 'dir')
+  assert.equal(safeEnsureDir(alias), false)
+  assert.equal(safeEnsureDir('/'), false)
 })

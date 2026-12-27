@@ -32,7 +32,7 @@ function writeDshZstd(home, sessionId, events, version = 4) {
   return file
 }
 
-test('P0-1: mergePending validates disk entries and collapses superseded same-slot settlements', () => {
+test('mergePending validates disk entries and collapses superseded same-slot settlements', () => {
   const home = mkdtempSync(join(tmpdir(), 'fix4-pending-'))
   try {
     const first = new UsageLedger({ home, now: () => NOW })
@@ -70,7 +70,7 @@ test('P0-1: mergePending validates disk entries and collapses superseded same-sl
   }
 })
 
-test('P0-2: Antigravity cross-DB dedupe keeps raw completeness across idle refreshes and renames', async (t) => {
+test('Antigravity cross-DB dedupe keeps raw completeness across idle refreshes and renames', async (t) => {
   if (!(await hasBuiltinSqlite())) return t.skip('node:sqlite unavailable')
   const { DatabaseSync } = await import('node:sqlite')
   const home = mkdtempSync(join(tmpdir(), 'fix4-agy-dedupe-'))
@@ -135,7 +135,7 @@ test('P0-2: Antigravity cross-DB dedupe keeps raw completeness across idle refre
   }
 })
 
-test('P0-3: mergeExternalRecords persists rewritten smaller external log when file is newer', async () => {
+test('mergeExternalRecords persists rewritten smaller external log when file is newer', async () => {
   const home = mkdtempSync(join(tmpdir(), 'fix4-ext-rewrite-'))
   const claudeDir = join(home, 'claude')
   mkdirSync(claudeDir, { recursive: true })
@@ -171,7 +171,7 @@ test('P0-3: mergeExternalRecords persists rewritten smaller external log when fi
   }
 })
 
-test('P1-4, P1-7, P2-14, P2-15: live rejected settlement ignored, mid-flight verify/filter/toggle races guarded', async () => {
+test('live rejected settlement ignored, mid-flight verify/filter/toggle races guarded', async () => {
   const home = mkdtempSync(join(tmpdir(), 'fix4-index-'))
   const claudeDir = join(home, 'claude')
   const codexDir = join(home, 'codex')
@@ -219,7 +219,7 @@ test('P1-4, P1-7, P2-14, P2-15: live rejected settlement ignored, mid-flight ver
     let latestData
     const off = usage.data({ sessionId: 'live1' }, (d) => { latestData = d }, { locale: 'zh-CN' })
 
-    // P1-4: valid live settlement followed by corrupt negative settlement must NOT void slot
+    // valid live settlement followed by corrupt negative settlement must NOT void slot
     onEvent({ id: 'live1' }, { type: 'assistant/message', seq: 1, time: NOW, data: { turn: 1, step: 0, usage: { inputTokens: 200, outputTokens: 50, cacheReadTokens: 0 }, message: { source: { provider: 'p', model: 'm' } } } })
     assert.equal(latestData.session.total, '250')
     onEvent({ id: 'live1' }, { type: 'assistant/message', seq: 2, time: NOW, data: { turn: 1, step: 0, usage: { inputTokens: -10 }, message: { source: { provider: 'p', model: 'm' } } } })
@@ -230,7 +230,7 @@ test('P1-4, P1-7, P2-14, P2-15: live rejected settlement ignored, mid-flight ver
     // Wait for initial scan
     await usage.actions.refresh({ sessionId: 'live1' }, { locale: 'zh-CN' }).result()
 
-    // P2-15: filter scope A to claude, disable claude from scope B -> scope A filter cleared & refresh broadcast
+    // filter scope A to claude, disable claude from scope B -> scope A filter cleared & refresh broadcast
     usage.actions.filter({ sessionId: 'chatA' }, { value: 'claude', locale: 'zh-CN' })
     refreshes.length = 0
     usage.actions['toggle-claude']({ sessionId: 'chatB' }, { locale: 'zh-CN' })
@@ -243,7 +243,7 @@ test('P1-4, P1-7, P2-14, P2-15: live rejected settlement ignored, mid-flight ver
     assert.equal(chatAData.selectedSource, 'all')
     offA()
 
-    // P1-7: mid-flight disable during verify returns [] and does not report bogus diff
+    // mid-flight disable during verify returns [] and does not report bogus diff
     usage.actions.filter({ sessionId: 'chatA' }, { value: 'claude', locale: 'zh-CN' })
     const verifyPending = usage.actions.verify({ sessionId: 'chatA' }, { locale: 'zh-CN' })
     const verifyPromise = verifyPending.result()
@@ -251,7 +251,7 @@ test('P1-4, P1-7, P2-14, P2-15: live rejected settlement ignored, mid-flight ver
     const verifyEffects = await verifyPromise
     assert.deepEqual(verifyEffects, [])
 
-    // P2-14: switching filter mid-verify does not patch old source's verify line onto new filter
+    // switching filter mid-verify does not patch old source's verify line onto new filter
     usage.actions.filter({ sessionId: 'chatA' }, { value: 'codex', locale: 'zh-CN' })
     const v2 = usage.actions.verify({ sessionId: 'chatA' }, { locale: 'zh-CN' }).result()
     usage.actions.filter({ sessionId: 'chatA' }, { value: 'dsh', locale: 'zh-CN' })
@@ -265,7 +265,7 @@ test('P1-4, P1-7, P2-14, P2-15: live rejected settlement ignored, mid-flight ver
   }
 })
 
-test('P1-5: render.py bold font list covers WenQuanYi/DroidSansFallback and guards CJK bold fallback', () => {
+test('render.py bold font list covers WenQuanYi/DroidSansFallback and guards CJK bold fallback', () => {
   const src = readFileSync(join(PKG_DIR, 'scripts', 'render.py'), 'utf8')
   assert.match(src, /FONT_BOLD[\s\S]*wqy-zenhei\.ttc/)
   assert.match(src, /FONT_BOLD[\s\S]*wqy-microhei\.ttc/)
@@ -273,7 +273,7 @@ test('P1-5: render.py bold font list covers WenQuanYi/DroidSansFallback and guar
   assert.match(src, /if CJK_OK and not supports_cjk\(BOLD_PATH\):\s*\n\s*BOLD_PATH = REGULAR_PATH/)
 })
 
-test('P1-6 & P2-16: blankExternal renders dashes in cardData/summaryText/caption and locale switch keeps hit clean', async () => {
+test('blankExternal renders dashes in cardData/summaryText/caption and locale switch keeps hit clean', async () => {
   const home = mkdtempSync(join(tmpdir(), 'fix4-blank-ext-'))
   const emptyCodex = join(home, 'codex-empty')
   const brokenAgy = join(home, 'agy-broken')
@@ -308,7 +308,7 @@ test('P1-6 & P2-16: blankExternal renders dashes in cardData/summaryText/caption
     if (canRender()) {
       const errImg = await renderUsageImage({ ledger, scope: {}, locale: 'zh-CN', now: NOW, outDir: home, source: 'antigravity' })
       assert.match(errImg.caption, /— tokens/)
-      // P2-16: partial coverage image generated in zh-CN renders cleanly in en-US
+      // partial coverage image generated in zh-CN renders cleanly in en-US
       const partImg = await renderUsageImage({ ledger, scope: {}, locale: 'zh-CN', now: NOW, outDir: home, source: 'dsh' })
       const enPanel = imagePanelData(partImg, 'en-US')
       assert.ok(enPanel.imageCaption.includes('1/2 reported'), enPanel.imageCaption)
@@ -320,10 +320,10 @@ test('P1-6 & P2-16: blankExternal renders dashes in cardData/summaryText/caption
   }
 })
 
-test('P1-8, P1-9, P1-10: DSH verify with live re-settlement/void, retry+void independent preservation, and retry-started clearing lastSlot', async () => {
+test('DSH verify with live re-settlement/void, retry+void independent preservation, and retry-started clearing lastSlot', async () => {
   const home = mkdtempSync(join(tmpdir(), 'fix4-dsh-live-'))
   try {
-    // P1-8: live re-settlement and void replacement have 0 unexplained verify diff
+    // live re-settlement and void replacement have 0 unexplained verify diff
     writeDshZstd(home, 'v1', [
       { type: 'assistant/message', seq: 10, time: NOW, data: { turn: 1, step: 0, usage: { inputTokens: 800, outputTokens: 200, cacheReadTokens: 0 }, message: { source: { provider: 'p', model: 'm' } } } },
     ])
@@ -340,7 +340,7 @@ test('P1-8, P1-9, P1-10: DSH verify with live re-settlement/void, retry+void ind
     assert.equal(cmp.unexplainedCalls, 0)
     l1.dispose()
 
-    // P1-9 Path A: retry -> nonzero -> zero keeps pre-retry call (1000) intact
+    // Path A: retry -> nonzero -> zero keeps pre-retry call (1000) intact
     const homeA = mkdtempSync(join(tmpdir(), 'fix4-retry-a-'))
     try {
       writeDshZstd(homeA, 'ra', [
@@ -359,7 +359,7 @@ test('P1-8, P1-9, P1-10: DSH verify with live re-settlement/void, retry+void ind
       rmSync(homeA, { recursive: true, force: true })
     }
 
-    // P1-9 Path B: retry -> zero -> nonzero (across restart too) keeps both calls
+    // Path B: retry -> zero -> nonzero (across restart too) keeps both calls
     const homeB = mkdtempSync(join(tmpdir(), 'fix4-retry-b-'))
     try {
       writeDshZstd(homeB, 'rb', [
@@ -380,7 +380,7 @@ test('P1-8, P1-9, P1-10: DSH verify with live re-settlement/void, retry+void ind
       rmSync(homeB, { recursive: true, force: true })
     }
 
-    // P1-10: parseDshSessionLog clears rec.lastSlot when log ends on llm/retry-started
+    // parseDshSessionLog clears rec.lastSlot when log ends on llm/retry-started
     const homeC = mkdtempSync(join(tmpdir(), 'fix4-retry-log-'))
     try {
       const f = writeDshZstd(homeC, 'rc', [
@@ -403,7 +403,7 @@ test('P1-8, P1-9, P1-10: DSH verify with live re-settlement/void, retry+void ind
   }
 })
 
-test('P1-11: Codex first-cumulative backfill, zero-delta echo optional preservation, and fork without total_tokens', async () => {
+test('Codex first-cumulative backfill, zero-delta echo optional preservation, and fork without total_tokens', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fix4-codex-'))
   try {
     // 7a + 7b
@@ -467,7 +467,7 @@ test('P1-11: Codex first-cumulative backfill, zero-delta echo optional preservat
   }
 })
 
-test('P1-12: DSH warm-cache timezone change unbooks rec.lastSlot from original day without negative buckets', () => {
+test('DSH warm-cache timezone change unbooks rec.lastSlot from original day without negative buckets', () => {
   const home = mkdtempSync(join(tmpdir(), 'fix4-tz-'))
   try {
     const cacheDir = join(home, 'cache', 'dsh-go-token-usage')
@@ -520,7 +520,7 @@ test('P1-12: DSH warm-cache timezone change unbooks rec.lastSlot from original d
   }
 })
 
-test('P1-13, P2-17, P2-20: oversized external file stays non-missing, reports empty+oversized instead of zero, and surfaces cache warnings', async () => {
+test('oversized external file stays non-missing, reports empty+oversized instead of zero, and surfaces cache warnings', async () => {
   const home = mkdtempSync(join(tmpdir(), 'fix4-ext-oversize-'))
   const codexDir = join(home, 'codex')
   mkdirSync(join(home, 'sessions'), { recursive: true })
@@ -553,7 +553,7 @@ test('P1-13, P2-17, P2-20: oversized external file stays non-missing, reports em
       assert.equal(l2.clientStates().codex.status, 'empty')
       assert.ok(historyNote(l2, 'zh-CN', 'codex').includes('过大'))
       // Single-external historyNote surfaces cache warnings
-      l2.cacheLocked = true
+      l2.externalCacheLocked = true
       assert.ok(historyNote(l2, 'zh-CN', 'codex').includes('占用'))
       l2.dispose()
     } finally {
@@ -564,19 +564,19 @@ test('P1-13, P2-17, P2-20: oversized external file stays non-missing, reports em
   }
 })
 
-test('P2-18, P2-19, P2-21, P2-22, P2-23, P2-24, P2-25: peak case-insensitivity, WAL guards, live-only void, partial dir, partial lines, dayKey, install extra check', async () => {
-  // P2-18: case-insensitive EN-US & extreme ms guard
+test('peak case-insensitivity, WAL guards, live-only void, partial dir, partial lines, dayKey, install extra check', async () => {
+  // case-insensitive EN-US & extreme ms guard
   assert.match(stripSuffix(NOW, 'EN-US'), /off-peak|peak/)
   assert.ok(peakPanelData(NOW, 'EN-US').rate.includes('price'))
   assert.ok(!peakPanelData(1e21, 'zh-CN').day.includes('undefined'))
   assert.equal(peakPanelView({ locale: 'EN-US' }).children[0].children[0].label, 'Pricing now')
 
-  // P2-23: isDayKey rejects impossible calendar days
+  // isDayKey rejects impossible calendar days
   assert.equal(isDayKey('2026-02-31'), false)
   assert.equal(isDayKey('2026-02-28'), true)
   assert.equal(isDayKey('2024-02-29'), true)
 
-  // P2-19: Antigravity rejects symlinked -wal and oversized db+wal
+  // Antigravity rejects symlinked -wal and oversized db+wal
   if (await hasBuiltinSqlite()) {
     const { DatabaseSync } = await import('node:sqlite')
     const agyDir = mkdtempSync(join(tmpdir(), 'fix4-wal-guard-'))
@@ -593,7 +593,7 @@ test('P2-18, P2-19, P2-21, P2-22, P2-23, P2-24, P2-25: peak case-insensitivity, 
     }
   }
 
-  // P2-21: live-only session replaced by void matches full rebuild
+  // live-only session replaced by void matches full rebuild
   const home = mkdtempSync(join(tmpdir(), 'fix4-misc-'))
   try {
     const l = new UsageLedger({ home, now: () => NOW })
@@ -602,7 +602,7 @@ test('P2-18, P2-19, P2-21, P2-22, P2-23, P2-24, P2-25: peak case-insensitivity, 
     assert.equal(l.session('live-only'), undefined)
     l.dispose()
 
-    // P2-22: DSH session dir with valid v1 + broken v2 symlink keeps v1 read and non-missing
+    // DSH session dir with valid v1 + broken v2 symlink keeps v1 read and non-missing
     const v1 = writeDshZstd(home, 'sib1', [
       { type: 'assistant/message', seq: 1, time: NOW, data: { turn: 1, step: 0, usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0 }, message: { source: { provider: 'p', model: 'm' } } } },
     ], 1)
@@ -614,7 +614,7 @@ test('P2-18, P2-19, P2-21, P2-22, P2-23, P2-24, P2-25: peak case-insensitivity, 
     assert.equal(lsib.sourceState('dsh').unavailableDirs, 1)
     lsib.dispose()
 
-    // P2-23: oversized line sets rec.partial = true in Codex and DSH
+    // oversized line sets rec.partial = true in Codex and DSH
     const cdir = join(home, 'codex-over')
     mkdirSync(cdir, { recursive: true })
     const cfile = join(cdir, 'over.jsonl')
@@ -626,7 +626,7 @@ test('P2-18, P2-19, P2-21, P2-22, P2-23, P2-24, P2-25: peak case-insensitivity, 
     const parsedC = await parseCodexLog(cfile, { rootDir: cdir, maxLineBytes: 200, fallbackTime: NOW })
     assert.equal(parsedC.record.partial, true)
 
-    // P2-24: corrupt disk cache entries are stripped on next save
+    // corrupt disk cache entries are stripped on next save
     const cacheFile = join(home, 'cache', 'dsh-go-token-usage', 'index.json')
     const cur = JSON.parse(readFileSync(cacheFile, 'utf8'))
     cur.files['/corrupt/entry'] = { days: 'not-an-object' }
@@ -637,7 +637,7 @@ test('P2-18, P2-19, P2-21, P2-22, P2-23, P2-24, P2-25: peak case-insensitivity, 
     const after = JSON.parse(readFileSync(cacheFile, 'utf8'))
     assert.equal('/corrupt/entry' in after.files, false)
 
-    // P2-25: bin/install.mjs bridgeHealth does not falsely flag lib as extra
+    // bin/install.mjs bridgeHealth does not falsely flag lib as extra
     const fakeBridge = join(home, 'dsh-go', 'plugins', 'dsh-go-bridge')
     mkdirSync(join(fakeBridge, 'lib', 'native'), { recursive: true })
     mkdirSync(join(fakeBridge, 'lib', 'companion'), { recursive: true })

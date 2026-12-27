@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import zlib from 'node:zlib'
 import { apply } from '../lib/index.js'
+import { UsageLedger } from '../lib/ledger.js'
 import { canRender } from '../lib/render.js'
 import { resolveExecutable } from '../lib/exec.js'
 
@@ -27,7 +28,7 @@ const relayCall = (seq, turn, input, output) =>
     data: { turn, step: seq, usage: { inputTokens: input, outputTokens: output }, message: { source: { provider: 'custom-relay', model: 'm1' } } },
   })
 
-function setup(options = {}) {
+function setup(options = {}, refresh = undefined) {
   const home = mkdtempSync(join(tmpdir(), 'host-'))
   const imageDir = mkdtempSync(join(tmpdir(), 'host-img-'))
   for (const [id, lines] of [
@@ -46,6 +47,7 @@ function setup(options = {}) {
     inject: (deps, fn) => fn(ctx),
   }
   ctx.dshGo = {
+    refresh,
     panel: (id, def) => { (captures.panels ??= {})[id] = def },
     strip: (id, feed) => { captures.strip = feed },
     turnNote: (id, feed) => { captures.turnNote = feed },
@@ -133,8 +135,6 @@ test('image export is deferred and stays scoped to its chat', { skip: !canRender
   }
 })
 
-// ── H13: deferred results honour the bridge's abort signal ─────────────────
-
 test('deferred actions stop as soon as the bridge aborts', async () => {
   const { home, imageDir, ctx, captures } = setup()
   await new Promise((resolve) => setTimeout(resolve, 250))
@@ -164,8 +164,6 @@ test('abort during image rendering kills the Python child and removes partial ou
   const pidFile = join(tools, 'renderer.pid')
   const wrapper = join(tools, 'python-wrapper.sh')
   try {
-    // 2026-11-28: 别写死 /usr/bin/python3——用它在这里实际探测到的解释器，
-    // 否则没有该路径的 host 上 abort 测试会莫名跳过/失败。
     const python = resolveExecutable('python3') ?? 'python3'
     // Publish the pid file atomically: the polling test must never observe the
     // file after open() but before the pid is flushed. An empty file parses as
@@ -218,8 +216,6 @@ test('abort during image rendering kills the Python child and removes partial ou
   }
 })
 
-// ── H14: the per-chat image cache is bounded and forgets deleted files ─────
-
 test('the image cache keeps at most 8 chats and drops files that are gone', { skip: !canRender() && 'host has no python3 + Pillow' }, async () => {
   const { home, imageDir, ctx, captures } = setup()
   try {
@@ -259,15 +255,15 @@ test('the image cache keeps at most 8 chats and drops files that are gone', { sk
   }
 })
 
-async function multiClientPanel(t) {
+async function multiClientPanel(t, refresh) {
   const dir = mkdtempSync(join(tmpdir(), 'panel-clients-'))
   const env = { CLAUDE_CONFIG_DIR: dir, CODEX_HOME: dir, ANTIGRAVITY_APP_DATA_DIR: dir }
-  const { home, imageDir, ctx, captures } = setup({
+  const { home, imageDir, ctx, captures, handlers } = setup({
     env, externalSources: {
       claude: { enabled: true, dir },
       codex: { enabled: true, dir: join(dir, 'absent') },
     },
-  })
+  }, refresh)
   t.after(() => {
     ctx._dispose()
     for (const root of [dir, home, imageDir]) rmSync(root, { recursive: true, force: true })
@@ -276,7 +272,7 @@ async function multiClientPanel(t) {
   const scope = { sessionId: 'session-aaa' }
   const act = (id, value) => panel.actions[id](scope, { value, locale: 'en-US' })
   await act('refresh').result()
-  return { panel, scope, act, ctx, imageDir }
+  return { panel, scope, act, ctx, imageDir, dir, captures, handlers }
 }
 
 test('client changes invalidate aggregate and single-client verification, including disable/re-enable', async t => {
@@ -334,3 +330,622 @@ test('changing clients cancels both queued and started image exports', async t =
   act('filter', 'claude')
   assert.equal(pull(panel.data, scope, 'en-US').imageSrc, 'asset:placeholder.png')
 })
+
+test('client switches warn when not saved and never overwrite newer settings', async t => {
+  const { home, imageDir, ctx, captures } = setup()
+  t.after(() => {
+    ctx._dispose()
+    rmSync(home, { recursive: true, force: true })
+    rmSync(imageDir, { recursive: true, force: true })
+  })
+  const dir = join(home, 'cache', 'dsh-go-token-usage')
+  const config = join(dir, 'external-config.json')
+  mkdirSync(dir, { recursive: true })
+  const newer = JSON.stringify({ v: 99, consent: 'declined', sources: {} })
+  writeFileSync(config, newer)
+  const actions = captures.panels.usage.actions
+  const en = actions['toggle-claude']({}, { locale: 'en-US' })
+  assert.match(en.find(x => x.type === 'toast').text, /not saved/)
+  const zh = actions['disable-external']({}, { locale: 'zh-CN' })
+  assert.match(zh.find(x => x.type === 'toast').text, /未能保存/)
+  assert.equal(readFileSync(config, 'utf8'), newer)
+})
+
+test('detecting a new client refreshes the open panel once and invalidates an old verification', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'panel-detect-'))
+  const dir = join(root, 'new')
+  const { home, imageDir, ctx, captures, handlers } = setup({ externalSources: { claude: { enabled: true, dir } } })
+  t.after(() => {
+    ctx._dispose()
+    for (const folder of [root, home, imageDir]) rmSync(folder, { recursive: true, force: true })
+  })
+  const panel = captures.panels.usage
+  const event = { locale: 'zh-CN' }
+  const act = id => panel.actions[id]({}, event).result()
+  const options = async () => (await panel.view({}, event)).children.find(x => x.type === 'select')?.options.map(x => x.value)
+  let latest
+  t.after(panel.data({}, data => { latest = data }, event))
+  await act('refresh')
+  assert.equal(await options(), undefined)
+  const refreshed = []
+  ctx.dshGo.refresh = id => refreshed.push(id)
+  await act('verify')
+  mkdirSync(dir)
+  const message = { id: 'm', model: 'Claude', usage: { input_tokens: 50, cache_read_input_tokens: 80 } }
+  const file = join(dir, 'one.jsonl')
+  writeFileSync(file, JSON.stringify({ type: 'assistant', timestamp: NOW, message }) + '\n')
+  await act('refresh')
+  await act('refresh')
+  assert.deepEqual(refreshed, ['usage'])
+  assert.deepEqual(await options(), ['all', 'dsh', 'claude'])
+  assert.equal(latest.lastVerify, '未核对')
+  await act('verify')
+  handlers['session/event']({ id: 'session-aaa' }, JSON.parse(call(3, 3, 1, 20, 2)))
+  assert.equal(latest.lastVerify, '未核对')
+  const total = latest.all.total
+  rmSync(dir, { recursive: true })
+  await act('refresh')
+  assert.equal(latest.all.total, total)
+  assert.equal(latest.externalStatus.claude, '仅缓存')
+  assert.match((await act('verify'))[0].text, /核对不完整/)
+})
+
+test('disposing the plugin releases all panel timers even if the bridge never unsubscribes', async t => {
+  const timers = new Set()
+  const start = global.setInterval
+  const stop = global.clearInterval
+  t.mock.method(global, 'setInterval', (...args) => {
+    const timer = start(...args)
+    timers.add(timer)
+    return timer
+  })
+  t.mock.method(global, 'clearInterval', timer => {
+    timers.delete(timer)
+    stop(timer)
+  })
+  const { ctx, home, imageDir, captures } = setup()
+  t.after(() => {
+    for (const timer of timers) stop(timer)
+    rmSync(home, { recursive: true, force: true })
+    rmSync(imageDir, { recursive: true, force: true })
+  })
+  const subscribe = () => [captures.panels.peak.data, captures.panels.usage.data, captures.strip, captures.turnNote]
+    .map(fn => fn({}, () => {}, { locale: 'zh-CN' }))
+  await captures.panels.usage.actions.refresh({}, {}).result()
+  assert.throws(() => captures.panels.usage.data({}, () => { throw new Error('closed') }), /closed/)
+  assert.equal(timers.size, 0)
+  const offs = subscribe()
+  assert.ok(timers.size > 0)
+  ctx._dispose()
+  assert.equal(timers.size, 0)
+  for (const off of [...offs, ...subscribe()]) off()
+  assert.equal(timers.size, 0)
+})
+
+for (const allCancelled of [false, true]) {
+  test('repeated Verify taps share one read and cancel independently, cancel all ' + allCancelled, async t => {
+    const { panel, scope } = await multiClientPanel(t)
+    const { recount } = UsageLedger.prototype
+    let reads = 0, active
+    const gate = Promise.withResolvers()
+    const started = Promise.withResolvers()
+    t.mock.method(UsageLedger.prototype, 'recount', async function(source, signal) {
+      reads++
+      active = signal
+      started.resolve()
+      await gate.promise
+      return recount.call(this, source, signal)
+    })
+    let other
+    const off = panel.data({ sessionId: 'session-bbb' }, data => { other = data }, { locale: 'zh-CN' })
+    t.after(off)
+    const controllers = ['en-US', 'zh-CN', 'en-US'].map(() => new AbortController())
+    const requests = controllers.map((c, i) =>
+      panel.actions.verify(scope, { locale: i === 1 ? 'zh-CN' : 'en-US' }).result(c.signal))
+    await started.promise
+    controllers[0].abort()
+    if (allCancelled) controllers.slice(1).forEach(c => c.abort())
+    assert.equal(active.aborted, allCancelled)
+    assert.deepEqual(await requests[0], [])
+    gate.resolve()
+    const [, zh, en] = await Promise.all(requests)
+    assert.equal(reads, 1)
+    if (allCancelled) {
+      assert.deepEqual(zh, [])
+      assert.deepEqual(en, [])
+      assert.equal(other.lastVerify, '未核对')
+    } else {
+      assert.match(zh[0].text, /^核对/)
+      assert.match(en[0].text, /^Verif/)
+      assert.equal(other.lastVerify, zh[0].text)
+    }
+  })
+}
+
+for (const timing of ['before', 'after', 'background']) {
+  test('a log updated ' + timing + ' the Verify read never yields a false difference', async t => {
+    const { panel, scope, act, dir } = await multiClientPanel(t)
+    const write = amount => writeFileSync(join(dir, 'client.jsonl'), JSON.stringify({
+      type: 'assistant', timestamp: NOW, message: { id: 'a', model: 'claude', usage: { input_tokens: amount } },
+    }) + '\n')
+    write(110)
+    await act('refresh').result()
+    act('filter', 'claude')
+    const { recount } = UsageLedger.prototype
+    t.mock.method(UsageLedger.prototype, 'recount', async function(source, signal) {
+      if (timing === 'before') write(1234)
+      const result = await recount.call(this, source, signal)
+      if (timing !== 'before') write(1234)
+      if (timing === 'background') await this.refresh()
+      return result
+    })
+    const [toast] = await act('verify').result()
+    assert.match(toast.text, timing === 'before' ? /^Verified/ : /log changed/)
+    const data = pull(panel.data, scope, 'en-US')
+    assert.equal(data.all.total, '1.23k')
+    assert.equal(data.lastVerify, toast.text)
+  })
+}
+
+test('the bridge broadcasts patches to all locales of one scope without changing their languages', async t => {
+  const { panel, scope, act, dir } = await multiClientPanel(t)
+  writeFileSync(join(dir, 'chat.jsonl'), JSON.stringify({
+    type: 'assistant', timestamp: NOW, message: { id: 'x', usage: { input_tokens: 123 } },
+  }))
+  await act('refresh').result()
+  const data = {}
+  const subscribe = lang => panel.data(scope, d => { data[lang] = d }, { locale: lang })
+  const off = subscribe('zh')
+  t.after(off)
+  t.after(subscribe('en'))
+  const send = async (name, locale, value = undefined) => {
+    const task = panel.actions[name](scope, { locale, value })
+    const effects = task.pending ? await task.result() : task
+    for (const effect of effects) {
+      if (effect.type === 'patch') for (const lang in data) Object.assign(data[lang], effect.data)
+    }
+    const includesDsh = data.zh.selectedSource !== 'claude'
+    assert.equal(data.zh.all.hitLabel, includesDsh ? '已报命中率' : '命中率')
+    assert.equal(data.en.all.hitLabel, includesDsh ? 'Reported hit rate' : 'Hit rate')
+    assert.equal(data.zh.selectedSource, data.en.selectedSource)
+    return effects
+  }
+  await send('filter', 'zh', { value: 'claude' })
+  assert.equal(data.en.selectedSource, 'claude')
+  await send('verify', 'en')
+  assert.match(data.zh.lastVerify, /^核对/)
+  assert.match(data.en.lastVerify, /^Verified/)
+  if (canRender()) {
+    await send('export', 'zh')
+    assert.match(data.en.imageCaption, /^Today/)
+    assert.match(data.zh.imageCaption, /^今日/)
+    assert.equal(data.zh.imageSrc, data.en.imageSrc)
+  }
+  await send('filter', 'en', 'all')
+  await send('toggle-claude', 'zh')
+  await send('toggle-claude', 'en')
+  off()
+  const single = act('filter', 'all')
+  assert.ok(single.some(effect => effect.type === 'patch'))
+})
+
+test('the strip and price panel share a timer aligned to the next minute', async t => {
+  const { home, imageDir, captures, ctx } = setup()
+  t.after(() => {
+    ctx._dispose()
+    for (const dir of [home, imageDir]) rmSync(dir, { recursive: true, force: true })
+  })
+  await captures.panels.usage.actions.refresh({}, {}).result()
+  const switchAt = Date.UTC(2027, 0, 4, 1)
+  let now = switchAt - 250
+  t.mock.method(Date, 'now', () => now)
+  const start = global.setTimeout
+  const stop = global.clearTimeout
+  const tasks = new Map()
+  t.mock.method(global, 'setTimeout', (fn, ms, ...args) => {
+    if (ms !== 250 && ms !== 60_000) return start(fn, ms, ...args)
+    const handle = {}
+    tasks.set(handle, { fn, ms })
+    return handle
+  })
+  t.mock.method(global, 'clearTimeout', handle => {
+    if (!tasks.delete(handle)) stop(handle)
+  })
+  let strip, panel
+  const offStrip = captures.strip({}, d => { strip = d })
+  const offPeak = captures.panels.peak.data({}, d => { panel = d })
+  assert.equal(strip.icon, 'coin')
+  assert.equal(panel.tone, 'good')
+  assert.deepEqual([...tasks.values()].map(t => t.ms), [250])
+  const [{ fn }] = tasks.values()
+  tasks.clear()
+  now = switchAt
+  fn()
+  assert.equal(strip.icon, 'warning')
+  assert.equal(panel.tone, 'warn')
+  assert.deepEqual([...tasks.values()].map(t => t.ms), [60_000])
+  offStrip()
+  assert.equal(tasks.size, 1)
+  offPeak()
+  assert.equal(tasks.size, 0)
+})
+
+function triggerSlowAction(t) {
+  const schedule = globalThis.setTimeout
+  let expire
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
+    if (delay !== 45_000) return schedule(callback, delay, ...args)
+    expire = callback
+    return { unref() {} }
+  })
+  return () => expire()
+}
+
+for (const outcome of ['success', 'failure', 'clients changed']) {
+  test('a slow Verify releases the pending action and finishes in the panel, ' + outcome, async t => {
+    const { panel, scope, act } = await multiClientPanel(t)
+    const gate = Promise.withResolvers()
+    const started = Promise.withResolvers()
+    const done = Promise.withResolvers()
+    const { recount } = UsageLedger.prototype
+    let signal, reads = 0, latest
+    t.mock.method(UsageLedger.prototype, 'recount', async function(source, cancel) {
+      reads++
+      signal = cancel
+      started.resolve()
+      await gate.promise
+      if (outcome === 'failure') throw new Error('read failed')
+      return recount.call(this, source, cancel)
+    })
+    const off = panel.data(scope, data => {
+      latest = data.lastVerify
+      if (/^核对[：失]/.test(latest)) done.resolve()
+    }, { locale: 'zh-CN' })
+    t.after(off)
+    const expire = triggerSlowAction(t)
+    const answer = act('verify').result()
+    await started.promise
+    expire()
+    assert.match((await answer)[0].text, /Verifying/)
+    assert.match(latest, /正在核对/)
+    assert.equal(signal.aborted, false)
+    assert.match((await act('verify').result())[0].text, /Verifying/)
+    assert.equal(reads, 1)
+    if (outcome === 'clients changed') act('disable-external')
+    gate.resolve()
+    if (outcome === 'clients changed') {
+      assert.equal(signal.aborted, true)
+      await act('refresh').result()
+      assert.equal(latest, '未核对')
+    } else {
+      await done.promise
+      assert.match(latest, outcome === 'success' ? /一致/ : /核对失败/)
+    }
+  })
+}
+
+test('a slow refresh cannot report success before it completes', async t => {
+  const { act } = await multiClientPanel(t)
+  const gate = Promise.withResolvers()
+  const expire = triggerSlowAction(t)
+  t.mock.method(UsageLedger.prototype, 'refresh', () => gate.promise)
+  const answer = act('refresh').result()
+  expire()
+  assert.match((await answer).toast, /Still refreshing/)
+  gate.resolve()
+})
+
+test('a live bridge loads a card on first export and hides it when gone', { skip: !canRender() }, async t => {
+  const changes = []
+  const { ctx, captures, home, imageDir } = setup({}, (id, scope) => changes.push([id, scope?.sessionId]))
+  t.after(() => {
+    ctx._dispose()
+    for (const dir of [home, imageDir]) rmSync(dir, { recursive: true, force: true })
+  })
+  const panel = captures.panels.usage
+  const scope = { sessionId: 'session-aaa' }
+  const other = { sessionId: 'session-bbb' }
+  const options = { locale: 'en-US' }
+  const shown = target => panel.view(target, options).children.some(node => node.type === 'image')
+  await panel.actions.refresh(scope, options).result()
+  changes.length = 0
+  assert.equal(shown(scope), false)
+  assert.equal(shown(other), false)
+  for (let i = 0; i < 2; i++) {
+    const effects = await panel.actions.export(scope, options).result()
+    assert.equal(effects[0].text, 'Usage image ready')
+    assert.ok(shown(scope))
+    assert.equal(shown(other), false)
+    assert.deepEqual(changes, [['usage', 'session-aaa']])
+  }
+  for (const name of readdirSync(imageDir)) rmSync(join(imageDir, name), { force: true })
+  assert.equal(shown(scope), false)
+  assert.deepEqual(changes, [['usage', 'session-aaa'], ['usage', 'session-aaa']])
+})
+
+test('filter changes refresh same-language layouts and leave active sessions selected', async t => {
+  const changes = []
+  const { panel, scope, act } = await multiClientPanel(t, (id, scope) => changes.push([id, scope]))
+  const opts = { locale: 'en-US' }
+  let active
+  t.after(panel.data(scope, value => { active = value }, opts))
+  changes.length = 0
+  act('filter', 'claude')
+  act('filter', 'claude')
+  assert.deepEqual(changes, [['usage', scope]])
+  for (let i = 0; i < 80; i++) panel.actions.filter({ sessionId: 'session-' + i }, { ...opts, value: 'dsh' })
+  assert.equal(active.selectedSource, 'claude')
+  assert.equal(pull(panel.data, scope, 'en-US').selectedSource, 'claude')
+  act('filter', 'all')
+  assert.deepEqual(changes.at(-1), ['usage', scope])
+  assert.equal(active.selectedSource, 'all')
+})
+
+for (const action of ['refresh', 'verify']) {
+  test('changing clients immediately closes pending ' + action + ' during a stalled read', async t => {
+    const { act } = await multiClientPanel(t)
+    const gate = Promise.withResolvers()
+    t.mock.method(UsageLedger.prototype, 'refresh', () => gate.promise)
+    const result = act(action).result()
+    act('disable-external')
+    const effects = await Promise.race([result, new Promise(resolve => setImmediate(() => resolve('pending')))])
+    gate.resolve()
+    assert.deepEqual(effects, [])
+  })
+}
+
+async function peerPanel(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-peer-'))
+  const env = { DSH_TOKEN_USAGE_CLAUDE_DIR: dir, DSH_TOKEN_USAGE_SOURCES: 'claude' }
+  writeFileSync(join(dir, 'active.jsonl'), JSON.stringify({
+    type: 'assistant', timestamp: NOW, message: { id: 'msg', usage: { input_tokens: 817 } },
+  }))
+  const { home, imageDir, ctx, captures, handlers } = setup({ env })
+  const peer = new UsageLedger({ home, env })
+  t.after(() => {
+    ctx._dispose()
+    peer.dispose()
+    for (const root of [dir, home, imageDir]) rmSync(root, { recursive: true, force: true })
+  })
+  const panel = captures.panels.usage
+  const scope = { sessionId: 'session-aaa' }
+  const act = (id, value) => panel.actions[id](scope, { value, locale: 'en-US' })
+  await act('refresh').result()
+  act('filter', 'claude')
+  let latest
+  t.after(panel.data(scope, data => { latest = data }, { locale: 'en-US' }))
+  await act('refresh').result()
+  assert.equal(latest.selectedSource, 'claude')
+  return { peer, imageDir, act, panel, scope, handlers, captures, selected: () => latest.selectedSource }
+}
+
+test('a peer disabling a client invalidates the open filter and queued exports', async t => {
+  const { peer, imageDir, act, selected } = await peerPanel(t)
+  const queued = act('export')
+  assert.equal(peer.setExternalSources({ claude: false }), true)
+  await act('refresh').result()
+  assert.equal(selected(), 'all')
+  assert.deepEqual(await queued.result(), [])
+  assert.equal(peer.setExternalSources({ claude: true }), true)
+  await act('refresh').result()
+  assert.equal(selected(), 'all')
+  assert.deepEqual(readdirSync(imageDir), [])
+})
+
+for (const action of ['view', 'data', 'filter', 'live']) {
+  test('a revoked client cannot reappear via ' + action + ' before the next poll', async t => {
+    const { peer, act, selected, panel, scope, handlers } = await peerPanel(t)
+    assert.ok(peer.setExternalSources({ claude: false }))
+    if (action === 'view') {
+      const view = await panel.view(scope, { locale: 'en' })
+      assert.ok(!view.children.some(n => n.type === 'select'))
+    } else if (action === 'data') {
+      const first = []
+      t.after(panel.data(scope, data => first.push(data), { locale: 'en' }))
+      assert.equal(first[0].selectedSource, 'all')
+      assert.doesNotMatch(JSON.stringify(first[0]), /817/)
+    } else if (action === 'filter') {
+      const effects = act('filter', 'claude')
+      assert.ok(effects.some(e => e.type === 'refresh'))
+      assert.ok(!effects.some(e => e.type === 'patch' && e.data.selectedSource === 'claude'))
+    } else {
+      handlers['session/event']({ id: scope.sessionId }, JSON.parse(call(3, 3, 10, 100, 1)))
+    }
+    assert.equal(selected(), 'all')
+  })
+}
+
+test('a new strip reads a peer revocation before calculating today’s usage', async t => {
+  const { peer, captures, scope, selected } = await peerPanel(t)
+  const before = pull(captures.strip, scope, 'en-US')
+  assert.ok(peer.setExternalSources({ claude: false }))
+  const received = []
+  t.after(captures.strip(scope, data => received.push(data), { locale: 'en-US' }))
+  assert.notEqual(before.text, received[0].text)
+  assert.equal(selected(), 'all')
+})
+
+test('refresh reads a peer change before registering its own cancellation signal', async t => {
+  const { peer, act, selected } = await peerPanel(t)
+  for (const enabled of [false, true]) {
+    assert.ok(peer.setExternalSources({ claude: enabled }))
+    const result = await act('refresh').result()
+    assert.equal(result.toast, 'Refreshed')
+    assert.equal(selected(), 'all')
+  }
+})
+
+test('verify rejects a queued check when its client has just been revoked by a peer', async t => {
+  const { peer, act, selected } = await peerPanel(t)
+  const queued = act('verify')
+  assert.ok(peer.setExternalSources({ claude: false }))
+  const effects = await queued.result()
+  assert.equal(selected(), 'all')
+  assert.match(effects.find(e => e.type === 'toast').text, /changed/i)
+  assert.ok(!effects.some(e => e.type === 'patch'))
+})
+
+test('a native view never pairs a new filter with the previous throttled data', async t => {
+  const { panel, scope, act } = await peerPanel(t)
+  const caps = { locale: 'en-US' }
+  let flushed, pending, timer
+  t.after(panel.data(scope, data => {
+    pending = data.selectedSource
+    timer ??= setTimeout(() => { flushed = pending }, 250)
+  }, caps))
+  t.after(() => clearTimeout(timer))
+  act('filter', 'dsh')
+  await panel.view(scope, caps)
+  assert.equal(flushed, 'dsh')
+  assert.ok(!('then' in panel.view(scope, caps)), 'a settled view returns immediately')
+})
+
+test('a revoked client cannot reach the clipboard before the next poll', async t => {
+  const { peer, act, selected } = await peerPanel(t)
+  assert.match(act('copy')[0].text, /817/)
+  assert.ok(peer.setExternalSources({ claude: false }))
+  const effects = act('copy')
+  assert.ok(!effects.some(e => e.type === 'copy'))
+  assert.match(effects.find(e => e.type === 'toast').text, /changed/i)
+  assert.equal(selected(), 'all')
+  assert.equal(act('copy')[0].type, 'copy')
+})
+
+for (const when of ['queued', 'rendering']) {
+  test('a peer revocation prevents exporting a ' + when + ' card without waiting for a poll', { skip: !canRender() }, async t => {
+    const { peer, act, selected, imageDir } = await peerPanel(t)
+    const queued = act('export')
+    const pending = when === 'rendering' ? queued.result() : null
+    assert.ok(peer.setExternalSources({ claude: false }))
+    const effects = await (pending ?? queued.result())
+    assert.ok(![effects].flat().some(e => e.type === 'patch' || e.text === 'Usage image ready'))
+    assert.equal(selected(), 'all')
+    assert.deepEqual(readdirSync(imageDir), [])
+  })
+}
+
+test('live retries reach the panel, strip and turn note before a single debounced log scan', async t => {
+  const { home, imageDir, ctx, captures, handlers } = setup({ now: () => NOW })
+  t.after(() => {
+    ctx._dispose()
+    for (const dir of [home, imageDir]) rmSync(dir, { recursive: true, force: true })
+  })
+  const scope = { sessionId: 'session-live' }
+  const session = { id: scope.sessionId }
+  const locale = { locale: 'zh-CN' }
+  const panel = captures.panels.usage
+  let latest, notes, strip
+  panel.data(scope, x => { latest = x }, locale)
+  captures.strip(scope, x => { strip = x }, locale)
+  captures.turnNote(scope, x => { notes = x }, locale)
+  await panel.actions.refresh(scope, locale).result()
+  const timers = []
+  const schedule = setTimeout
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms !== 1500) return schedule(fn, ms, ...args)
+    timers.push(fn)
+    return { unref() {} }
+  })
+  const send = event => handlers['session/event'](session, event)
+  const first = JSON.parse(call(1, 1, 100, 200, 0))
+  const paid = JSON.parse(call(2, 2, 50, 150, 0))
+  const retry = { type: 'llm/retry-started', seq: 3, time: NOW, data: { turn: 2, step: 2 } }
+  const replace = JSON.parse(call(4, 2, 20, 80, 0))
+  const final = JSON.parse(call(5, 2, 10, 40, 0))
+  replace.data.step = final.data.step = 2
+  const attempt = JSON.parse(call(6, 3, 50, 50, 0))
+  attempt.type = 'assistant/attempt'
+  attempt.data.stream = [{ chunk: { type: 'usage', usage: attempt.data.usage } }]
+  delete attempt.data.usage
+  for (const event of [first, paid, paid, retry, replace, final, attempt]) send(event)
+  assert.equal(timers.length, 1)
+  const check = () => {
+    assert.equal(latest.session.total, '650')
+    assert.equal(latest.session.calls, '4')
+    assert.equal(latest.session.hit, '67.69%')
+    assert.match(strip.text, /本对话 650/)
+    assert.match(notes[2].text, /250.*76%/)
+    assert.match(notes[3].text, /100.*50%/)
+    assert.match(panel.actions.copy(scope, locale)[0].text, /本对话: 650 tokens · 4 次\n.*440 \/ 650/)
+  }
+  check()
+  const dir = join(home, 'sessions', 'proj', scope.sessionId)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'session.v4.jsonl.zstd'),
+    z([header(scope.sessionId), ...[first, paid, retry, replace, final, attempt].map(x => JSON.stringify(x))]))
+  let scan
+  const refresh = UsageLedger.prototype.refresh
+  t.mock.method(UsageLedger.prototype, 'refresh', function(...args) {
+    return (scan = refresh.apply(this, args))
+  })
+  timers[0]()
+  assert.ok(scan)
+  await scan
+  check()
+  assert.match((await panel.actions.verify(scope, locale).result())[0].text, /一致/)
+})
+
+test('one live push shares client totals but isolates sessions, filters and labels', async t => {
+  const { panel, act, dir, handlers, captures } = await multiClientPanel(t)
+  writeFileSync(join(dir, 'live.jsonl'), JSON.stringify({
+    type: 'assistant', timestamp: NOW, message: { id: 'live', usage: { input_tokens: 500 } },
+  }))
+  const feeds = []
+  const scopes = Array.from({ length: 9 }, (_, i) => ({ sessionId: 'session-view-' + i }))
+  const event = (i, seq = 1) =>
+    handlers['session/event']({ id: scopes[i].sessionId }, JSON.parse(call(seq, seq, i + 1, 0, 0)))
+  const filters = ['dsh', 'all', 'claude']
+  for (let i = 0; i < scopes.length; i++) {
+    const scope = scopes[i]
+    event(i)
+    for (const locale of ['zh-CN', 'en-US']) {
+      const feed = { i, locale, data: null, strip: null }
+      feeds.push(feed)
+      t.after(panel.data(scope, next => { feed.data = next }, { locale }))
+      t.after(captures.strip(scope, next => { feed.strip = next }, { locale }))
+    }
+  }
+  await act('refresh').result()
+  scopes.forEach((scope, i) => panel.actions.filter(scope, { value: filters[i % 3] }))
+  const states = t.mock.method(UsageLedger.prototype, 'clientStates')
+  for (const n of [2, 3]) {
+    event(0, n)
+    assert.equal(states.mock.callCount(), n - 1)
+    for (const { i, locale, data, strip } of feeds) {
+      assert.equal(data.selectedSource, filters[i % 3])
+      assert.equal(data.session.total, String(i === 0 ? n : i + 1))
+      assert.equal(data.lastVerify, locale === 'zh-CN' ? '未核对' : 'Not verified')
+      assert.equal(data.all.total === '500', i % 3 === 2)
+      const label = locale === 'zh-CN' ? '本对话' : 'Chat'
+      assert.equal(strip.text.split('·')[0].trim(), label + ' ' + data.session.total)
+    }
+  }
+})
+
+for (const enabled of [false, true]) {
+  test('Not now dismisses the detection prompt without disabling a peer selection, enabled=' + enabled, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'dismiss-client-'))
+    const env = { DSH_TOKEN_USAGE_CLAUDE_DIR: dir }
+    const { home, imageDir, ctx, captures } = setup({ env })
+    const peer = new UsageLedger({ home, env })
+    t.after(() => {
+      ctx._dispose()
+      peer.dispose()
+      for (const path of [dir, home, imageDir]) rmSync(path, { recursive: true, force: true })
+    })
+    const usage = captures.panels.usage
+    const scope = { sessionId: 'session-aaa' }
+    const event = { locale: 'en-US' }
+    await usage.actions.refresh(scope, event).result()
+    assert.ok((await usage.view(scope, event)).children.at(-1).expanded)
+    if (enabled) assert.ok(peer.setExternalSources({ claude: true }))
+    const effects = usage.actions['dismiss-external'](scope, event)
+    const disk = JSON.parse(readFileSync(join(home, 'cache/dsh-go-token-usage/external-config.json'), 'utf8'))
+    assert.equal(disk.consent, enabled ? 'granted' : 'declined')
+    assert.equal(disk.sources.claude.enabled, enabled)
+    assert.match(effects.find(e => e.type === 'toast').text, enabled ? /changed/ : /Dismissed/)
+    const view = await usage.view(scope, event)
+    assert.equal(view.children.at(-1).expanded, false)
+    assert.equal(view.children.some(n => n.type === 'select'), enabled)
+  })
+}

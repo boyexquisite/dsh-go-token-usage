@@ -1,10 +1,4 @@
-// The incremental aggregation must be indistinguishable from a full rebuild.
-//
-// 2026-11-30: `noteLive` stopped rebuilding every record on each model call and
-// now only swaps out the pending/unbook contribution of the session that
-// changed. That is only safe if the incremental result equals the full rebuild
-// in every field, including the "replaced logged slot" correction. This test
-// fuzzes live settlements and compares the two after every batch.
+// Compare the incremental ledger with a full rebuild after each event.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -156,9 +150,7 @@ test('incremental refresh keeps working after a rebuild', async () => {
 })
 
 test('a re-settled slot keeps the logged turn cache counters', async () => {
-  // 2026-11-30 复审 P1 的回归：同一份贡献里多个 turn 时，减掉旧贡献的过程中
-  // 外层 map 不能在循环内被删 —— 否则剩下的 turn 被跳过，负数回冲（unbook）丢失，
-  // 每轮命中率分母偏小（实测 22 变成 8），要等下一次全量重建才跳回来。
+  // 多轮贡献要整批回冲后再清空外层 Map，否则后续轮次会丢失命中率分母。
   const home = mkdtempSync(join(tmpdir(), 'dsh-agg3-'))
   try {
     const dir = join(home, 'sessions', 'proj', 'session-c1')

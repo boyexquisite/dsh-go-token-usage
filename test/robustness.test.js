@@ -83,9 +83,7 @@ function engineTokens(events) {
   return totals.input + totals.cached + totals.cacheWrite + totals.output
 }
 
-// ── F1/F4: unreadable paths are "skipped", never a fake Verify diff ─────────
-
-test('F1: an unreadable project directory is skipped by Verify, not a fake diff', async () => {
+test('an unreadable project directory is skipped by Verify, not a fake diff', async () => {
   const { home } = makeHome()
   const moved = join(home, 'projB-real')
   try {
@@ -123,7 +121,7 @@ test('F1: an unreadable project directory is skipped by Verify, not a fake diff'
   }
 })
 
-test('F4: a broken log symlink is unavailable, not "the log was deleted"', async () => {
+test('a broken log symlink is unavailable, not "the log was deleted"', async () => {
   const { home, file } = makeHome()
   addSession(home, 'proj', 'aaa', [call(1, 10, 100, 5)])
   const real = file + '.real'
@@ -151,9 +149,7 @@ test('F4: a broken log symlink is unavailable, not "the log was deleted"', async
   }
 })
 
-// ── F2: a permanently unreadable generation is not re-read every poll ───────
-
-test('F2: a generation that fails to parse is memoized, and retried after it changes', async () => {
+test('a generation that fails to parse is memoized, and retried after it changes', async () => {
   const { home, dir, file } = makeHome()
   try {
     writeFileSync(file, frame(header('session-aaa'), call(1, 10, 100, 5)))
@@ -178,9 +174,7 @@ test('F2: a generation that fails to parse is memoized, and retried after it cha
   }
 })
 
-// ── F3: zero-token settlements own their replacement slot, like the engine ──
-
-test('F3: folding matches the engine when zero-token settlements are involved', async () => {
+test('folding matches the engine when zero-token settlements are involved', async () => {
   const cases = [
     // A non-zero settlement replaced by a zero-token one: nothing is billed.
     [{ type: 'assistant/message', seq: 1, time: NOW, data: { turn: 1, step: 1, usage: { inputTokens: 10, cacheReadTokens: 100, outputTokens: 5 } } }, { type: 'assistant/message', seq: 2, time: NOW, data: { turn: 1, step: 1, usage: { inputTokens: 0, outputTokens: 0 } } }],
@@ -226,7 +220,7 @@ test('F3: folding matches the engine when zero-token settlements are involved', 
   }
 })
 
-test('F3 live: a zero-token live re-settlement removes the provisional call', async () => {
+test('live: a zero-token live re-settlement removes the provisional call', async () => {
   const { home, file } = makeHome()
   try {
     writeFileSync(file, frame(header('session-aaa'), call(1, 10, 100, 5)))
@@ -234,8 +228,7 @@ test('F3 live: a zero-token live re-settlement removes the provisional call', as
     await ledger.refresh()
     const live = (seq, totals, counters = false) =>
       ledger.noteLive('session-aaa', seq, NOW, { ...emptyTotals(), ...totals }, 'm', 1, 'p', 1, counters)
-    // 2026-11-28 审查 P1-6：日志里最后一个槽位被实时重结算时，引擎的口径是「替换」。
-    // 旧断言把「旧值 + 替换值」当成期望（195 = 115 + 80），与引擎投影不一致。
+    // 同一槽位的重结算覆盖旧值。
     live(2, { input: 7, cached: 70, output: 3, calls: 1 }, true)
     assert.equal(totalTokens(ledger.allTime()), 80, 'the live settlement replaces the logged slot')
     assert.equal(ledger.sessionCacheCoverage('session-aaa').withCounters, 1, 'only the live call now owns the slot')
@@ -250,8 +243,6 @@ test('F3 live: a zero-token live re-settlement removes the provisional call', as
     rmSync(home, { recursive: true, force: true })
   }
 })
-
-// ── V-07: Verify ignoring a session that grew after the ledger snapshot ─────
 
 test('V-07: a session that grew between refresh and recount is lag, not a diff', async () => {
   const { home, file } = makeHome()
@@ -288,9 +279,7 @@ test('V-07: a session that grew between refresh and recount is lag, not a diff',
   }
 })
 
-// ── F5: a .bak fallback stops warning once the cache is healthy again ───────
-
-test('F5: cacheDamaged is cleared after a successful save following a .bak fallback', async () => {
+test('cacheDamaged is cleared after a successful save following a .bak fallback', async () => {
   const { home, file } = makeHome()
   try {
     writeFileSync(file, frame(header('session-aaa'), call(1, 10, 100, 5)))
@@ -315,9 +304,7 @@ test('F5: cacheDamaged is cleared after a successful save following a .bak fallb
   }
 })
 
-// ── F6: corrupt cached records are counted instead of silently dropped ──────
-
-test('F6: corrupt cached records are reported through cacheDropped', async () => {
+test('corrupt cached records are reported through cacheDropped', async () => {
   const home = mkdtempSync(join(tmpdir(), 'dsh-dropped-'))
   try {
     mkdirSync(join(home, 'sessions'))
@@ -340,8 +327,6 @@ test('F6: corrupt cached records are reported through cacheDropped', async () =>
     rmSync(home, { recursive: true, force: true })
   }
 })
-
-// ── Malformed live input and malformed event times never corrupt the ledger ─
 
 test('malformed live settlements and times are safely ignored', async () => {
   const { home } = makeHome()
@@ -393,9 +378,7 @@ test('a log with unusable event times falls back to a real calendar day', async 
   }
 })
 
-// ── H9: dispose stops an in-flight scan from writing or emitting ────────────
-
-test('H9: dispose stops an in-flight scan from writing the cache or emitting', async () => {
+test('dispose stops an in-flight scan from writing the cache or emitting', async () => {
   const { home, file } = makeHome()
   try {
     writeFileSync(file, frame(header('session-aaa'), call(1, 10, 100, 5)))
@@ -421,8 +404,6 @@ test('H9: dispose stops an in-flight scan from writing the cache or emitting', a
     rmSync(home, { recursive: true, force: true })
   }
 })
-
-// ── Node recursive-mkdir trap: a pseudo-fs $DSH_HOME must never hang us ─────
 
 test('a pseudo-filesystem home never hangs refresh or dispose', { skip: process.platform === 'win32' && 'posix paths only' }, () => {
   const ledgerUrl = new URL('../lib/ledger.js', import.meta.url).href

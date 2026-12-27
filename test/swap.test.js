@@ -1,4 +1,3 @@
-// 换入目录的失败路径：旧副本绝不能先被删掉。2026-11-28 审查 P1-2 的回归测试。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -96,4 +95,61 @@ test('when even the restore fails the error names the backup that still holds th
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('a failed first registration retracts the staged copy, leaving its source untouched', async t => {
+  const { root, source, stable } = makeDirs()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const activate = async () => { throw new Error('registration failed') }
+  await assert.rejects(swapIn(source, stable, { activate }), /新副本已撤回/)
+  assert.deepEqual(readdirSync(root), ['source'])
+  assert.ok(readFileSync(join(source, 'package.json'), 'utf8').includes('2.0.0'))
+})
+
+test('a second installer cannot rotate the rollback copy during registration', async t => {
+  const { root, source, stable } = makeDirs()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(stable)
+  writeFileSync(join(stable, 'old'), 'keep')
+  const activate = async () => {
+    await assert.rejects(swapIn(source, stable), /另一个安装/)
+    throw new Error('registration failed')
+  }
+  await assert.rejects(swapIn(source, stable, { activate }), /registration failed.*旧副本已还原/)
+  assert.equal(readFileSync(join(stable, 'old'), 'utf8'), 'keep')
+  assert.deepEqual(readdirSync(root).sort(), ['plugin', 'source'])
+  await swapIn(source, stable)
+})
+
+test('an unrelated replacement survives both rollback and staging cleanup', async t => {
+  const { root, source, stable } = makeDirs()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(stable)
+  writeFileSync(join(stable, 'old'), 'keep')
+  let staged
+  const activate = async () => {
+    await renameAsync(stable, stable + '.moved')
+    for (const dir of [stable, staged]) {
+      mkdirSync(dir)
+      writeFileSync(join(dir, 'other'), 'untouched')
+    }
+  }
+  await assert.rejects(swapIn(source, stable, { activate, validate: path => { staged = path } }), /保留当前目录/)
+  for (const dir of [stable, staged]) assert.equal(readFileSync(join(dir, 'other'), 'utf8'), 'untouched')
+  const backup = readdirSync(root).find(name => name.startsWith('plugin.bak-usage-'))
+  assert.equal(readFileSync(join(root, backup, 'old'), 'utf8'), 'keep')
+})
+
+test('only a dead installer with a recognized marker can be reclaimed', async t => {
+  const { root, source, stable } = makeDirs()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const lock = stable + '.usage-lock'
+  mkdirSync(lock)
+  const other = join(lock, 'owner')
+  writeFileSync(other, 'unknown')
+  await assert.rejects(swapIn(source, stable), /安装锁不可用/)
+  assert.equal(readFileSync(other, 'utf8'), 'unknown')
+  await renameAsync(other, join(lock, '2147483647-1234567890abcdef'))
+  await swapIn(source, stable)
+  assert.deepEqual(readdirSync(root).sort(), ['plugin', 'source'])
 })

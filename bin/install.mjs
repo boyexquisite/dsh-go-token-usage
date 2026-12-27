@@ -1,111 +1,25 @@
 #!/usr/bin/env node
-// dsh-go-token-usage installer.
-//
-//   npx dsh-go-token-usage install     # bridge (if this host lacks it) + the plugin
-//   npx dsh-go-token-usage bridge      # only the dsh-go bridge
-//   npx dsh-go-token-usage plugin      # only this plugin
-//   npx dsh-go-token-usage status      # what is already installed
-//
-// Why the bridge: dsh-go draws the native strip / panel / turn notes only on hosts
-// that serve /dsh-go/v1/*. The phone app's own engine ships it; a remote host
-// (server, PC) has to install it once. This script fetches it straight from the
-// upstream dsh-Go repository at a pinned commit — nothing is redistributed here.
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+// Remote engines need the native bridge. The phone app ships its own.
+import { existsSync, lstatSync, realpathSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { dirname, join, parse, relative, resolve, sep } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { isPseudoFsPath, resolveExecutable, resolveHome } from '../lib/exec.js'
-import { swapIn } from '../lib/swap.js'
+import { BRIDGE_PINNED, BRIDGE_SHA256, OLD_BRIDGE_ENTRY, OLD_BRIDGE_TREE } from '../lib/bridge-pin.js'
+import { activateStaged, swapIn, withStage } from '../lib/swap.js'
 
 const OWN = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
-// Upstream dsh-Go bridge, protocol v1 (package dsh-go-bridge 0.4.0). Pinned so a
-// future upstream change cannot silently break installs; override with DSH_GO_BRIDGE_REF.
 const BRIDGE_REPO = 'ccch1mneyyy/dsh-Go'
-const BRIDGE_PINNED = 'c36fe8c1a8bc82ef08aae89023aea226117386ba'
 const BRIDGE_REF = (process.env.DSH_GO_BRIDGE_REF || BRIDGE_PINNED).toLowerCase()
 const BRIDGE_SRC = 'runtime/bridge/dsh-go-bridge'
-const BRIDGE_FILES = [
-  'cordis.patch.yml',
-  'package.json',
-  'PRESET-NOTICE.txt',
-  'lib/client.js',
-  'lib/config-source.js',
-  'lib/index.js',
-  'lib/plugin-config.js',
-  'lib/session-deletion.js',
-  'lib/companion/full-context.js',
-  'lib/companion/full-persona.js',
-  'lib/companion/prompt-context.js',
-  'lib/companion/recall-context.js',
-  'lib/companion/recall-engine.js',
-  'lib/companion/recall-markers.js',
-  'lib/companion/recall-schema.js',
-  'lib/companion/recall-selector.js',
-  'lib/companion/recall.js',
-  'lib/companion/routes.js',
-  'lib/companion/schema.js',
-  'lib/companion/signals-schema.js',
-  'lib/companion/signals.js',
-  'lib/companion/state.js',
-  'lib/companion/store.js',
-  'lib/native/capabilities.js',
-  'lib/native/capability-runtime.js',
-  'lib/native/core.js',
-  'lib/native/effects.js',
-  'lib/native/file-picker-runtime.js',
-  'lib/native/limits.js',
-  'lib/native/manifest.js',
-  'lib/native/routes.js',
-  'lib/native/util.js',
-  'lib/native/ws.js',
-]
+const BRIDGE_FILES = Object.keys(BRIDGE_SHA256)
 
-// SHA-256 of every pinned bridge file at BRIDGE_REF. Downloaded bytes are verified
-// against this map, so a compromised mirror/DNS/proxy cannot inject code into a
-// rooted host. Custom BRIDGE_REF values skip the check (they are not in the map).
-const BRIDGE_SHA256 = {
-  'PRESET-NOTICE.txt': 'e61242af8da22f92bf592e48e29f7dbe452b932f38a41a59a3e6e674d5e7130d',
-  'cordis.patch.yml': '9993e09a264ed0624587f2f4dd39f30a29b0f0b349780953f7fe32a9dfe67557',
-  'lib/client.js': '9d826e51021a0133978b16ed5c87d67606f12639fd98829346f648a06884fcb3',
-  'lib/companion/full-context.js': '83737e05d1f0af580ef6a087cd6b38c153b80cfee8ea9d76a78bd168a0e5f64f',
-  'lib/companion/full-persona.js': '398c7261cdadf51632854535080443d83fe23cc3f0b63f46ac3647de32fe23cc',
-  'lib/companion/prompt-context.js': '630d7587654bc23e695d08dd8776d6fdd679f25e76f576b5761911e15f8acc69',
-  'lib/companion/recall-context.js': '770c7b01b9ebf578c99641bcc6a7716ada06b7572a15c85aaccca24c6ea4cbfb',
-  'lib/companion/recall-engine.js': '1b3424c58f7dc02e7eda09f17af53e1e88c74d1676fe03e3cf57c83a5abdc62d',
-  'lib/companion/recall-markers.js': '49ec14cb6ccb1cbe43f0cd9912e6e79a5804aaf3ac7141601d7c2ae38acfe41e',
-  'lib/companion/recall-schema.js': '9749d220b1e66fc78545d8c71404bb089ebbc7ab9a7863a833d418b0d51d23cf',
-  'lib/companion/recall-selector.js': '0a7780058d4272480fb37a2720fdc17a0d8f1957263e103117a6244da4972325',
-  'lib/companion/recall.js': '66dea2bd7c7734a692867568a6de68e515968aa0a9852445b252145a42e94d36',
-  'lib/companion/routes.js': '9d0f821dc78cdf1ad1f9fb8db77485aed80521f499d2b2b09f1b4b1486e6c02b',
-  'lib/companion/schema.js': 'e1e32e223eea3d40c1d55a85255b62a0bbb30f3e5e08e088755f76b22f1dd63a',
-  'lib/companion/signals-schema.js': '9797b7886b73a1bf1a1a92fd1ccb3e36c3d1029012a620570fda1eca1e8b1714',
-  'lib/companion/signals.js': 'deba2f577cae0ccbd46e940e4ebcc547980d3a4a4b6be5dce2859c4b15172465',
-  'lib/companion/state.js': '7d639e0770d9602f644f0d3870df911cd37d608818c819bb52c2c28f81c41715',
-  'lib/companion/store.js': 'bb61d2f738ba03151ea3c9f85e14a2d5632cbe365e8a14cc7091476c979d6076',
-  'lib/config-source.js': 'c19ce8151e00ce8277e267c0e680888d30be0ec45b632b06fd3072b4e6a0ae3e',
-  'lib/index.js': 'b35104a3b546fbbf99d51b51a652b5e46d722e1d805780d232072cd8397c289d',
-  'lib/native/capabilities.js': '845a298e0defe793acbaa7a1330e2bdbb164e1600ce389c0c08a6f93cac50135',
-  'lib/native/capability-runtime.js': '2283fa147623396400b8cc055a0870f3e17feb581103cfd939a3dd802bbc72be',
-  'lib/native/core.js': '81d17022a9f409d50d2d2416637c1a2a2cb7ce35ccc99074ea3ee5c1c6d657b5',
-  'lib/native/effects.js': 'dc21b22d5fce2402d32d3d37071bfa50e5228f56ca0e3dd154980d2c2ad2ef16',
-  'lib/native/file-picker-runtime.js': '2fcc8f06e6aaeb538e7d2a48aa164418fedd57f4add2e9911aca3bd4aa1c361f',
-  'lib/native/limits.js': 'bf7215077362ddbd10e8dee7302f7a9ff8c71dc439773c4307de5ef681c6f8ac',
-  'lib/native/manifest.js': '897378bfad0538e381c764915b7b772645cd3e5ec1e989656f98e174eaec02cf',
-  'lib/native/routes.js': 'f1b46b019a8692b8d9f2fbc589d6bd51b2c4d04b307fb4336f50e91527e02500',
-  'lib/native/util.js': '5d95310a47221010e68e1c93cebe7d198d1f57ace5a0a8cd4731c6ab57d24347',
-  'lib/native/ws.js': 'a82bb23bb32eb973c93dc75210dbcfe6af221ceb0dbee9bf4695a22b72351c77',
-  'lib/plugin-config.js': 'f12c64a428135fef287ce94815e8dcd1bf47476f95d6099d79131c48041f0a9d',
-  'lib/session-deletion.js': '8483c8265cfad03d9f4f1b5a483f0f4a300bb97eb0027d8d60016c9f09706837',
-  'package.json': 'e5bc88d5895c53cf5c551a77080125c15b04954bc0b3bc9b8810249861ee7c09',
-}
+const BRIDGE_CORE = ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/native/core.js', 'lib/native/routes.js']
 
-// ── arguments ───────────────────────────────────────────────────────────────
-// Options may appear before or after the command; unknown flags are errors
-// instead of silently starting an install.
 const COMMANDS = new Set(['install', 'bridge', 'plugin', 'status', 'help'])
 const BOOL_FLAGS = new Set(['help', 'version', 'no-bridge', 'force', 'dry-run'])
 const VALUE_FLAGS = new Set(['profile', 'from'])
@@ -154,18 +68,22 @@ try {
 const command = parsed.command
 const flag = (name) => parsed.flags.has(name)
 const value = (name, fallback) => parsed.values.get(name) ?? fallback
-const versionOf = (text) => {
-  const parts = String(text).split('.').map((part) => Number.parseInt(part, 10))
-  return parts.every(Number.isFinite) ? parts : undefined
+function versionOf(text) {
+  if (typeof text !== 'string' || text.length > 256) return undefined
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(text)
+  if (!match || match[4]?.split('.').some(part => /^0\d+$/.test(part))) return undefined
+  const parts = match.slice(1, 4).map(Number)
+  return parts.every(Number.isSafeInteger) ? { parts, prerelease: match[4] } : undefined
 }
-const versionAtLeast = (have, want) => {
+
+function versionAtLeast(have, want) {
   const a = versionOf(have)
   const b = versionOf(want)
-  if (a === undefined || b === undefined) return false
-  for (let i = 0; i < 3; i += 1) {
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0)
+  if (!a || !b) return false
+  for (let i = 0; i < 3; i++) {
+    if (a.parts[i] !== b.parts[i]) return a.parts[i] > b.parts[i]
   }
-  return true
+  return !a.prerelease || a.prerelease === b.prerelease
 }
 
 if (flag('version')) {
@@ -200,45 +118,55 @@ is never replaced, not even by --force.`)
   process.exit(0)
 }
 
-// ── environment ─────────────────────────────────────────────────────────────
-
 const profile = value('profile', 'web')
-if (!/^[A-Za-z0-9._-]+$/.test(profile) || profile === '.' || profile === '..') {
+if (!/^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(profile) || profile === '.' || profile === '..') {
   console.error(`profile 名不合法：${profile}`)
   process.exit(2)
 }
 const fromSpec = value('from', undefined)
-if (fromSpec !== undefined && fromSpec.startsWith('-')) {
-  console.error('--from 的值不能以 - 开头')
+if (fromSpec !== undefined && (!fromSpec.trim() || fromSpec.trim().startsWith('-'))) {
+  console.error('--from 的值不能为空或以 - 开头')
   process.exit(2)
 }
 if (process.env.DSH_GO_BRIDGE_REF !== undefined && !/^[0-9a-f]{40}$/i.test(process.env.DSH_GO_BRIDGE_REF)) {
   console.error('DSH_GO_BRIDGE_REF 必须是 40 位 commit SHA')
   process.exit(2)
 }
-// 2026-11-27：自定义 ref 会整体跳过逐文件 SHA256，等于把任意 fork commit 装进
-// 有 root 权限的远程主机。默认拒绝，必须显式确认「已自行核对 commit」才放行。
 if (BRIDGE_REF !== BRIDGE_PINNED && process.env.DSH_GO_BRIDGE_ALLOW_UNPINNED !== '1') {
   console.error('自定义 DSH_GO_BRIDGE_REF 会跳过逐文件哈希校验；如已核对 commit 内容，'
     + '设 DSH_GO_BRIDGE_ALLOW_UNPINNED=1 后重试')
   process.exit(2)
 }
 const rawDshHome = String(process.env.DSH_HOME ?? '').trim()
-if (isPseudoFsPath(rawDshHome)) {
-  // Node 24/22: mkdirSync('/proc/x', {recursive:true}) can spin forever, so refuse
-  // before any mkdir/rm/cp touches the target instead of falling back silently.
-  console.error(`DSH_HOME 不能指向 /proc、/sys 或 /dev（${rawDshHome}）：这些文件系统不接受 mkdir，安装会卡死。请换一个正常目录。`)
-  process.exit(2)
+// Check the nearest existing ancestor before recursive mkdir, including
+// a symlink to a pseudo filesystem with a not-yet-created child.
+function checkDirectory(dir, label) {
+  const full = resolve(dir)
+  let parent = full
+  for (;;) {
+    try {
+      const physical = realpathSync(parent)
+      const target = resolve(physical, relative(parent, full))
+      if (target === parse(target).root || isPseudoFsPath(full) || isPseudoFsPath(target)) {
+        console.error(label + ' 不能指向根目录、/proc、/sys 或 /dev')
+        process.exit(2)
+      }
+      return
+    } catch (error) {
+      if (error?.code !== 'ENOENT' || parent === dirname(parent)) throw error
+      parent = dirname(parent)
+    }
+  }
 }
-const dshHome = resolveHome()
-if (isPseudoFsPath(dshHome)) {
-  console.error(`解析出的 DSH_HOME 落在 /proc、/sys 或 /dev 下（${dshHome}），安装器拒绝运行。`)
-  process.exit(2)
-}
+if (rawDshHome) checkDirectory(rawDshHome, 'DSH_HOME')
+const dshHome = resolve(resolveHome())
+checkDirectory(dshHome, 'DSH_HOME')
 const pluginsDir = join(dshHome, 'dsh-go', 'plugins')
 const bridgeDir = join(pluginsDir, 'dsh-go-bridge')
 const profileDir = join(dshHome, 'profiles', profile)
 const profilePkgPath = join(profileDir, 'package.json')
+checkDirectory(pluginsDir, '插件目录')
+checkDirectory(profileDir, 'profile')
 const appRuntime = existsSync('/etc/dsh-app/runtime.json')
 // Never run dsh/pnpm out of a world-writable PATH entry (rooted phone / Adb shell).
 const dshBin = resolveExecutable('dsh')
@@ -247,9 +175,15 @@ if (typeof process.getuid === 'function' && process.getuid() === 0) {
   console.log('· 以 root 运行：请确认目标主机上的 DSH 引擎也用同一用户运行，否则它可能读不到刚装的文件')
 }
 
+function readManifest(file) {
+  const st = statSync(file)
+  if (!st.isFile() || st.size > 1024 * 1024) throw new Error('无法读取插件清单 ' + file)
+  return JSON.parse(readFileSync(file, 'utf8'))
+}
+
 function profilePkg() {
   try {
-    return JSON.parse(readFileSync(profilePkgPath, 'utf8'))
+    return readManifest(profilePkgPath)
   } catch {
     return undefined
   }
@@ -259,57 +193,57 @@ function deps() {
   return profilePkg()?.dependencies ?? {}
 }
 
+// DSH keeps installed dependencies when a bundle is switched off.
+function inactive(name) {
+  const manifest = profilePkg()
+  const bundles = manifest?.dsh?.profile?.bundles
+  return manifest?.dependencies?.[name] !== undefined && Array.isArray(bundles) && !bundles.includes(name)
+}
+
 /** Files of the installed bridge that are missing or differ from the pinned upstream bytes. */
 function bridgeHealth() {
-  if (!existsSync(bridgeDir)) return { present: false, missing: [], differs: [], extra: [], verified: false }
-  const known = new Set(BRIDGE_FILES)
-  const found = new Set()
+  const root = lstatSync(bridgeDir, { throwIfNoEntry: false })
+  if (!root) return { present: false, missing: [], differs: [], extra: [], verified: false }
+  const found = new Map()
   const extra = []
   const differs = []
-  // Use lstat rather than dirent types on proot. A link belongs to the backup,
-  // its target does not, even if the link points at a known bridge directory.
-  const dirs = ['']
+  const verified = BRIDGE_REF === BRIDGE_PINNED
+  const dirs = root.isDirectory() ? [''] : []
+  // Never walk links, .git, node_modules or unknown directories.
   while (dirs.length) {
     const prefix = dirs.pop()
-    let names
-    try {
-      const dir = join(bridgeDir, prefix)
-      if (!lstatSync(dir).isDirectory()) continue
-      names = readdirSync(dir)
-    } catch {
-      continue
-    }
-    for (const name of names) {
-      if (name.startsWith('.')) continue
+    for (const name of readdirSync(join(bridgeDir, prefix))) {
       const rel = prefix ? prefix + '/' + name : name
       const full = join(bridgeDir, rel)
-      let stat
-      try { stat = lstatSync(full) } catch { continue }
-      if (stat.isDirectory()) {
+      const stat = lstatSync(full)
+      if (stat.isDirectory() && BRIDGE_FILES.some(file => file.startsWith(rel + '/'))) {
         dirs.push(rel)
         continue
       }
-      if (!known.has(rel)) {
+      if (!Object.hasOwn(BRIDGE_SHA256, rel) || !stat.isFile()) {
         extra.push(rel)
         continue
       }
-      if (!stat.isFile()) continue
-      found.add(rel)
-      const want = BRIDGE_SHA256[rel]
-      if (BRIDGE_REF !== BRIDGE_PINNED || want === undefined) continue
-      try {
-        if (createHash('sha256').update(readFileSync(full)).digest('hex') !== want) differs.push(rel)
-      } catch {
-        differs.push(rel)
-      }
+      const digest = verified && stat.size <= 4 * 1024 * 1024
+        ? createHash('sha256').update(readFileSync(full)).digest('hex') : ''
+      found.set(rel, digest)
+      if (verified && digest !== BRIDGE_SHA256[rel]) differs.push(rel)
     }
   }
-  const missing = BRIDGE_FILES.filter((file) => !found.has(file))
-  return { present: true, missing, differs, extra, verified: BRIDGE_REF === BRIDGE_PINNED }
+  const missing = BRIDGE_FILES.filter(file => !found.has(file))
+  const oldEntry = found.get('lib/index.js') === OLD_BRIDGE_ENTRY
+  const previous = oldEntry && !extra.length && createHash('sha256')
+    .update([...found].map(([file, hash]) => file + ':' + hash).sort().join('\n')).digest('hex') === OLD_BRIDGE_TREE
+  const custom = !previous && (!root.isDirectory() || extra.length > 0 || differs.length > 0 || !verified)
+  const missingCore = BRIDGE_CORE.some(file => missing.includes(file))
+  const localLayout = custom && !missingCore && found.get('lib/index.js') !== BRIDGE_SHA256['lib/index.js']
+  return { present: true, missing, differs, extra, verified, previous, oldEntry, custom, missingCore, localLayout }
 }
 
-function bridgeComplete() {
-  return BRIDGE_FILES.every((file) => existsSync(join(bridgeDir, file)))
+function separateBridge() {
+  const module = join(profileDir, 'node_modules', 'dsh-go-bridge')
+  if (!existsSync(module)) return false
+  return !existsSync(bridgeDir) || realpathSync(module) !== realpathSync(bridgeDir)
 }
 
 function pluginPresent() {
@@ -354,10 +288,8 @@ function run(cmd, cmdArgs) {
     console.log(`[dry-run] ${bin} ${cmdArgs.map((a) => (a.includes(' ') ? JSON.stringify(a) : a)).join(' ')}`)
     return
   }
-  execFileSync(bin, cmdArgs, { stdio: 'inherit' })
+  execFileSync(bin, cmdArgs, { stdio: 'inherit', env: { ...process.env, DSH_HOME: dshHome } })
 }
-
-// ── bridge ──────────────────────────────────────────────────────────────────
 
 async function fetchBridgeFile(file) {
   const url = `https://raw.githubusercontent.com/${BRIDGE_REPO}/${BRIDGE_REF}/${BRIDGE_SRC}/${file}`
@@ -365,8 +297,19 @@ async function fetchBridgeFile(file) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
       const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(15_000) })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const body = Buffer.from(await res.arrayBuffer())
+      if (!res.ok) {
+        await res.body?.cancel()
+        throw new Error(`HTTP ${res.status}`)
+      }
+      const limit = 4 * 1024 * 1024
+      let size = 0
+      const chunks = []
+      for await (const chunk of res.body) {
+        size += chunk.length
+        if (size > limit) throw new Error('文件过大')
+        chunks.push(chunk)
+      }
+      const body = Buffer.concat(chunks, size)
       if (body.length === 0) throw new Error('空文件')
       if (BRIDGE_REF === BRIDGE_PINNED) {
         const got = createHash('sha256').update(body).digest('hex')
@@ -377,7 +320,7 @@ async function fetchBridgeFile(file) {
       return body
     } catch (error) {
       lastError = error
-      await new Promise((resolve) => setTimeout(resolve, 400 * attempt))
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 400 * attempt))
     }
   }
   throw new Error(`下载 ${file} 失败（${lastError.message}）`)
@@ -388,46 +331,41 @@ async function downloadBridge() {
   if (BRIDGE_REF !== BRIDGE_PINNED) console.log('· 自定义 BRIDGE_REF：跳过文件哈希校验')
   // Download into a staging directory and only swap it in once every file is
   // there: a half-finished download must never look installed.
-  const stage = `${bridgeDir}.partial-${process.pid}`
-  await rm(stage, { recursive: true, force: true })
-  try {
-    for (const [index, file] of BRIDGE_FILES.entries()) {
-      const body = await fetchBridgeFile(file)
-      const target = join(stage, file)
-      await mkdir(dirname(target), { recursive: true })
-      await writeFile(target, body)
-      if ((index + 1) % 8 === 0) console.log(`  ${index + 1}/${BRIDGE_FILES.length}`)
+  await mkdir(pluginsDir, { recursive: true })
+  return withStage(bridgeDir, async stage => {
+    // Wait for the whole batch, even on failure, before removing the stage.
+    const width = 6
+    for (let start = 0; start < BRIDGE_FILES.length; start += width) {
+      const batch = BRIDGE_FILES.slice(start, start + width)
+      const fetched = await Promise.allSettled(batch.map(async file => {
+        const body = await fetchBridgeFile(file)
+        const target = join(stage, file)
+        await mkdir(dirname(target), { recursive: true })
+        await writeFile(target, body)
+      }))
+      const failed = fetched.find(item => item.status === 'rejected')
+      if (failed) throw failed.reason
+      const done = start + batch.length
+      if (done < BRIDGE_FILES.length && done % 12 === 0) console.log('  ' + done + '/' + BRIDGE_FILES.length)
     }
     const pkg = JSON.parse(await readFile(join(stage, 'package.json'), 'utf8'))
     if (pkg.name !== 'dsh-go-bridge') throw new Error(`下载内容不是 dsh-go-bridge（name=${pkg.name}）`)
     const missing = BRIDGE_FILES.filter((file) => !existsSync(join(stage, file)))
     if (missing.length > 0) throw new Error(`下载不完整：缺 ${missing.join(', ')}`)
-    await mkdir(pluginsDir, { recursive: true })
-    // Keep the old bridge (local hardening, hand edits) before swapping in the
-    // pinned files; a failed swap puts it back.
-    const backup = await backupBridge()
-    try {
-      await rename(stage, bridgeDir)
-    } catch (error) {
-      if (backup !== undefined) await rename(backup, bridgeDir).catch(() => {})
-      throw error
+    if (!flag('force') && (bridgeHealth().custom || separateBridge())) {
+      throw new Error('下载期间检测到新的本地桥接，已保留原目录。请核对 status')
     }
-    if (backup !== undefined) console.log(`  （旧桥接备份在 ${backup}，确认无误后可删除）`)
-    console.log(`  ${BRIDGE_FILES.length}/${BRIDGE_FILES.length} 完成`)
-  } catch (error) {
-    await rm(stage, { recursive: true, force: true })
-    throw new Error(`${error.message}。网络不通时可先在别处拷一份 dsh-go-bridge 到 ${bridgeDir}`)
-  }
+    const base = bridgeDir + '.bak-' + stampNow()
+    let backup = base
+    for (let n = 2; lstatSync(backup, { throwIfNoEntry: false }); n++) backup = base + '-' + n
+    const moved = await activateStaged(stage, bridgeDir, backup, register)
+    if (moved) console.log('· 旧桥接已备份到 ' + backup)
+    console.log('  ' + BRIDGE_FILES.length + '/' + BRIDGE_FILES.length + ' 完成')
+  })
 }
 
-/** Move the existing bridge aside to <bridgeDir>.bak-<timestamp>; returns that path. */
-async function backupBridge() {
-  if (!existsSync(bridgeDir)) return undefined
-  let target = `${bridgeDir}.bak-${stampNow()}`
-  for (let attempt = 2; existsSync(target); attempt += 1) target = `${bridgeDir}.bak-${stampNow()}-${attempt}`
-  await rename(bridgeDir, target)
-  console.log(`· 旧桥接已备份到 ${target}`)
-  return target
+function register(spec) {
+  run('dsh', ['plugin', '--profile', profile, 'add', spec])
 }
 
 async function ensureBridge() {
@@ -442,19 +380,29 @@ async function ensureBridge() {
     return
   }
   const registered = deps()['dsh-go-bridge'] !== undefined
-  const complete = bridgeComplete()
-  if (complete && registered && !flag('force')) {
-    console.log('· 桥接已装，跳过')
-    return
-  }
-  if (complete && !flag('force')) {
-    console.log('→ 桥接文件已就位，补充注册到 profile')
-    run('dsh', ['plugin', '--profile', profile, 'add', bridgeDir])
+  if (registered && !flag('force') && separateBridge()) {
+    console.log('· 保留 profile 另行安装的桥接')
     return
   }
   const health = bridgeHealth()
+  if (health.present && !flag('force') && (health.custom || !health.missing.length)) {
+    if (health.custom) console.log('· 保留现有自定义桥接。如需更换，先核对 status，再用 bridge --force')
+    if (health.oldEntry) console.log('· 旧入口不兼容 DSH 0.3，面板可能返回 HTTP 400')
+    if (health.missingCore || (health.missing.length > 0 && !health.localLayout)) {
+      throw new Error('自定义桥接文件不完整，已保留原目录。用 bridge --force 备份后重装')
+    }
+    if (registered && await samePath(bridgeDir, join(profileDir, 'node_modules', 'dsh-go-bridge'))) {
+      console.log(inactive('dsh-go-bridge') ? '· 桥接已安装，未启用' : '· 桥接已装，跳过')
+    } else {
+      console.log('→ 桥接文件已就位，补充注册到 profile')
+      register(bridgeDir)
+    }
+    return
+  }
   if (health.present) {
-    if (health.differs.length > 0) {
+    if (health.previous) {
+      console.log('→ 旧版桥接不兼容 DSH 0.3，备份后升级')
+    } else if (health.differs.length > 0) {
       console.log(`· 注意：现有桥接有 ${health.differs.length} 个文件与本安装器 pin 的版本不同，重装会覆盖这些本地改动：`)
       console.log(`    ${health.differs.join(', ')}`)
     } else if (!health.verified) {
@@ -470,25 +418,84 @@ async function ensureBridge() {
   if (flag('dry-run')) {
     console.log(`[dry-run] download ${BRIDGE_FILES.length} files from ${BRIDGE_REPO}@${BRIDGE_REF.slice(0, 7)} → ${bridgeDir}`)
     if (health.present) console.log(`[dry-run] backup ${bridgeDir} → ${bridgeDir}.bak-<timestamp> before replacing it`)
-    run('dsh', ['plugin', '--profile', profile, 'add', bridgeDir])
+    register(bridgeDir)
     return
   }
   await downloadBridge()
-  run('dsh', ['plugin', '--profile', profile, 'add', bridgeDir])
 }
 
-// ── plugin ──────────────────────────────────────────────────────────────────
+const RUNTIME_FILE = /^(?:(?:lib|bin)\/(?:[\w-]+\/)*[\w.-]+\.(?:[cm]?js|json)|scripts\/(?:render\.py|clean-assets\.mjs)|assets\/placeholder\.png)$/
+
+function runtimeFiles(manifest) {
+  return Array.isArray(manifest.files)
+    ? manifest.files.filter(name => typeof name === 'string' && RUNTIME_FILE.test(name)) : []
+}
+
+function pluginVersion(dir) {
+  const root = realpathSync(dir)
+  const pkg = join(root, 'package.json')
+  if (!lstatSync(pkg).isFile()) throw new Error('插件清单无效')
+  const manifest = readManifest(pkg)
+  if (manifest?.name !== OWN.name || !versionOf(manifest.version)) {
+    throw new Error('无效的 ' + OWN.name + ' 插件目录 ' + dir)
+  }
+  const entry = manifest.main ?? manifest.exports?.['.'] ?? 'index.js'
+  const patch = manifest.dsh?.bundle?.patch
+  for (const part of [entry, ...(Array.isArray(patch) && patch.length ? patch : [patch]), ...runtimeFiles(manifest)]) {
+    if (typeof part !== 'string' || !part) throw new Error('插件入口无效')
+    const file = resolve(root, part)
+    if (!file.startsWith(root + sep) || realpathSync(file) !== file) throw new Error('插件路径无效 ' + part)
+    const info = statSync(file)
+    if (!info.isFile() || info.size === 0) throw new Error('插件文件不可用 ' + part)
+  }
+  return manifest.version
+}
 
 function installedPluginVersion() {
+  const dir = join(profileDir, 'node_modules', OWN.name)
   try {
-    return JSON.parse(readFileSync(join(profileDir, 'node_modules', OWN.name, 'package.json'), 'utf8')).version
+    return pluginVersion(dir)
   } catch (error) {
     if (error?.code === 'EACCES' || error?.code === 'EPERM') return { denied: true }
-    return undefined
+    return existsSync(dir) ? { damaged: true } : undefined
   }
 }
 
-async function ensurePlugin() {
+function localSource(from) {
+  if (from === undefined) return undefined
+  try {
+    if (!statSync(from).isDirectory()) return undefined
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return undefined
+    throw error
+  }
+  checkDirectory(from, '--from')
+  const root = realpathSync(from)
+  pluginVersion(root)
+  return root
+}
+
+async function installCopy(source, stable) {
+  const manifest = readManifest(join(source, 'package.json'))
+  const files = new Set(['package.json', 'cordis.patch.yml', 'README.md', 'README.en.md', 'LICENSE', 'CHANGELOG.md',
+    'assets/placeholder.png', ...runtimeFiles(manifest)])
+  // Legacy releases listed lib/ and bin/ as directories.
+  const legacy = !Array.isArray(manifest.files) || manifest.files.includes('lib')
+  await mkdir(pluginsDir, { recursive: true })
+  await swapIn(source, stable, {
+    validate: pluginVersion,
+    activate: register,
+    filter: file => {
+      const rel = relative(source, file).split(sep).join('/')
+      if (!rel) return true
+      const st = lstatSync(file)
+      if (st.isDirectory()) return /^(?:lib(?:\/[\w-]+)*|bin|assets|scripts)$/.test(rel)
+      return st.isFile() && (files.has(rel) || (legacy && RUNTIME_FILE.test(rel)))
+    },
+  })
+}
+
+async function ensurePlugin(copiedSource) {
   const from = fromSpec
   const force = flag('force') || from !== undefined
   const installedRaw = installedPluginVersion()
@@ -498,11 +505,13 @@ async function ensurePlugin() {
     if (installedRaw?.denied === true && installed === undefined) {
       console.log('→ 已装但当前用户读不到（owner/权限不一致），重装')
     } else if (installed !== undefined && depVersion === undefined) {
-      // 2026-11-28 审查 P1-5：node_modules 里残留一份新版本、profile 却没注册时
-      // （换过的 DSH_HOME、删掉依赖但没删目录），跳过就等于什么都没装。
       console.log(`→ ${OWN.name} ${installed} 在 node_modules 里但 profile 没注册，重新注册`)
     } else if (installed !== undefined) {
       if (versionAtLeast(installed, OWN.version)) {
+        if (inactive(OWN.name)) {
+          console.log('· ' + OWN.name + ' ' + installed + ' 已安装，未启用')
+          return
+        }
         console.log(`· ${OWN.name} ${installed} 已是最新且已注册，跳过（要重装加 --force）`)
         return
       }
@@ -516,40 +525,23 @@ async function ensurePlugin() {
   let spec = from ?? `${OWN.name}@${OWN.version}`
   // Running from a git checkout (not an npx cache): install that checkout directly.
   if (from === undefined && existsSync(join(ROOT, '.git'))) spec = ROOT
-  // A local directory would become a pnpm "link:" to its source (npx cache, ADB
-  // temp dir, Termux private dir). Copy it somewhere the engine can read instead.
-  let copiedSource
-  if (from !== undefined) {
-    try {
-      if (statSync(from).isDirectory()) copiedSource = from
-    } catch {
-      copiedSource = undefined
-    }
-  }
-  if (copiedSource !== undefined && isPseudoFsPath(copiedSource)) {
-    console.error(`--from 不能指向 /proc、/sys 或 /dev（${copiedSource}）：复制这类目录会卡死。`)
-    process.exit(2)
-  }
+  // A link to an ADB or npx staging directory would break when it disappears.
   if (copiedSource !== undefined) {
     const stable = join(pluginsDir, OWN.name)
     if (await samePath(copiedSource, stable)) {
-      // `--from` pointing at the host copy itself: deleting it first would
-      // delete the source and leave nothing to copy back.
       console.log(`· 源目录就是本机插件副本（${stable}），跳过复制`)
       spec = stable
     } else if (flag('dry-run')) {
       console.log(`[dry-run] copy ${copiedSource} → ${stable} and install that copy`)
       spec = stable
     } else {
-      await mkdir(pluginsDir, { recursive: true })
-      // 2026-11-28 审查 P1-2：换入前不删旧副本（见 lib/swap.js），失败会还原。
-      await swapIn(copiedSource, stable)
-      spec = stable
+      console.log('→ 复制到 ' + stable + ' 并注册')
+      return installCopy(copiedSource, stable)
     }
   }
   console.log(`→ dsh plugin --profile ${profile} add ${spec}`)
   try {
-    run('dsh', ['plugin', '--profile', profile, 'add', spec])
+    register(spec)
   } catch (error) {
     if (from !== undefined || spec === ROOT || flag('dry-run')) throw error
     // Never leave the profile linked to an npx cache directory: copy the package
@@ -559,13 +551,9 @@ async function ensurePlugin() {
       throw new Error('安装器正运行在宿主插件副本里：npm 安装失败时不能用“复制自身”兜底（会先删掉这个目录）。请从 npx 缓存或源码目录重新运行。')
     }
     console.log(`  npm 安装失败，复制当前包到 ${stable} 后再装（不依赖 npx 缓存）`)
-    await mkdir(pluginsDir, { recursive: true })
-    await swapIn(ROOT, stable)
-    run('dsh', ['plugin', '--profile', profile, 'add', stable])
+    await installCopy(ROOT, stable)
   }
 }
-
-// ── status ──────────────────────────────────────────────────────────────────
 
 function status() {
   const installedRaw = installedPluginVersion()
@@ -574,14 +562,18 @@ function status() {
   console.log(`profile      ${profile}`)
   if (appRuntime) {
     console.log('桥接         本机引擎自带（不会被 --force 替换）')
+  } else if (deps()['dsh-go-bridge'] !== undefined && separateBridge()) {
+    console.log('桥接         profile 另行安装' + (inactive('dsh-go-bridge') ? '（未启用）' : ''))
   } else if (!existsSync(bridgeDir)) {
     console.log('桥接         未装')
   } else {
-    // Existence is not integrity: a half-written or locally modified bridge is
-    // reported as such instead of pretending 33 files are fine.
     const health = bridgeHealth()
-    if (health.missing.length > 0) {
-      console.log(`桥接         不完整（缺 ${health.missing.length} 个文件），重跑 install 补齐`)
+    if (health.previous) {
+      console.log('桥接         旧版不兼容 DSH 0.3，重跑 install 备份后升级')
+    } else if (health.localLayout && health.missing.length > 0) {
+      console.log('桥接         已装自定义版本（文件清单与固定版本不同，保留本地文件）')
+    } else if (health.missing.length > 0) {
+      console.log(`桥接         不完整（缺 ${health.missing.length} 个文件）${health.custom ? '，自定义版本会保留' : '，重跑 install 补齐'}`)
     } else if (!health.verified) {
       console.log(`桥接         已装（${BRIDGE_FILES.length} 个文件；自定义 BRIDGE_REF，未做哈希核对）`)
     } else if (health.differs.length > 0) {
@@ -590,29 +582,58 @@ function status() {
     } else {
       console.log(`桥接         已装（${BRIDGE_FILES.length} 个文件，与 pin 一致）`)
     }
+    if (health.oldEntry && !health.previous) console.log('             （旧入口不兼容 DSH 0.3，面板可能返回 HTTP 400）')
     if (deps()['dsh-go-bridge'] === undefined) console.log('             （未注册到 profile，重跑 install 补注册）')
+    else if (inactive('dsh-go-bridge')) console.log('             （未启用，需在插件管理中开启桥接）')
+    else if (!existsSync(join(profileDir, 'node_modules', 'dsh-go-bridge'))) {
+      console.log('             （注册链接缺失，重跑 install 修复）')
+    }
   }
-  if (typeof installedRaw === 'string') console.log(`用量插件     已装 ${installedRaw}`)
+  if (typeof installedRaw === 'string' && inactive(OWN.name)) console.log('用量插件     已安装，未启用 ' + installedRaw)
+  else if (typeof installedRaw === 'string') console.log(`用量插件     已装 ${installedRaw}`)
+  else if (installedRaw?.damaged === true) console.log('用量插件     文件不完整，重跑 install 修复')
   else if (installedRaw?.denied === true) console.log('用量插件     已装但当前用户读不到（owner/权限不一致；用 --force 重装或修权限）')
   else if (depVersion !== undefined) console.log(`用量插件     已注册 ${depVersion}（node_modules 缺失，重跑 install）`)
   else console.log('用量插件     未装')
+  if (typeof installedRaw === 'string' && depVersion === undefined) console.log('             （未注册到 profile，重跑 install 补注册）')
 }
 
-// ── main ────────────────────────────────────────────────────────────────────
-
 if (command === 'status') {
-  status()
+  try {
+    status()
+  } catch (error) {
+    console.error('检查安装状态失败：' + error.message)
+    process.exit(1)
+  }
   process.exit(0)
 }
 
 if (flag('dry-run')) console.log('· dry-run：只打印计划，不检查也不执行 dsh / pnpm')
 else requireEnv()
-if (command === 'install' || command === 'bridge') await ensureBridge()
-if (command === 'install' || command === 'plugin') await ensurePlugin()
+const needsPlugin = command === 'install' || command === 'plugin'
+const needsBridge = command === 'install' || command === 'bridge'
+try {
+  const source = needsPlugin ? localSource(fromSpec) : undefined
+  if (needsBridge) await ensureBridge()
+  if (needsPlugin) await ensurePlugin(source)
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(1)
+}
 
 if (flag('dry-run')) {
   console.log(`
 [dry-run] 上面只是计划：没有下载、没有写入、没有改动 profile，也没有改任何权限。`)
+  process.exit(0)
+}
+
+if (!needsPlugin) {
+  console.log(inactive('dsh-go-bridge') ? '桥接未启用，请在插件管理中开启。' : '桥接步骤已完成。更新桥接后，请重启 DSH Web。')
+  process.exit(0)
+}
+
+if ((needsPlugin && inactive(OWN.name)) || (needsBridge && inactive('dsh-go-bridge'))) {
+  console.log('已保留未启用状态。要使用，请在 DSH 插件管理中开启对应插件。')
   process.exit(0)
 }
 
@@ -625,4 +646,4 @@ console.log(`
   · 每条回复末尾：这一轮的 token 与缓存命中
 
 清单（package.json）改了会自动重读；lib/ 里的代码改了要重启引擎才生效。
-数据只读本机 ${join(dshHome, 'sessions')}，不联网、不上传。`)
+默认只统计本机 DSH 日志。可在面板中开启其他客户端，用量数据不上传。`)

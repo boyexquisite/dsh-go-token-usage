@@ -1,5 +1,3 @@
-// 2026-11-28 第 2 轮补修的回归测试：锁的陈旧判定与属主校验、retry 关闭槽的实时口径、
-// 等锁不再冻结事件循环、home 内软链缓存目录、更新的缓存只读、retry 槽持久化。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -44,9 +42,7 @@ const tokens = (ledger) => totalTokens(ledger.allTime())
 const readCache = (home) => JSON.parse(readFileSync(join(home, 'cache', 'dsh-go-token-usage', 'index.json'), 'utf8'))
 const old = (ms) => new Date(Date.now() - ms)
 
-// ── 复审 P1：陈旧锁回收不能删掉「活着」的锁 ─────────────────────────────────
-
-test('P1: a lock held by a live process is never stolen, however old its mtime looks', () => {
+test('a lock held by a live process is never stolen, however old its mtime looks', () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -77,7 +73,7 @@ test('P1: a lock held by a live process is never stolen, however old its mtime l
   }
 })
 
-test('P1: a lock whose owner is gone is still reclaimed', () => {
+test('a lock whose owner is gone is still reclaimed', () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -96,7 +92,7 @@ test('P1: a lock whose owner is gone is still reclaimed', () => {
   }
 })
 
-test('P1: an ancient lock is reclaimed even if its pid looks alive', () => {
+test('an ancient lock is reclaimed even if its pid looks alive', () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -114,7 +110,7 @@ test('P1: an ancient lock is reclaimed even if its pid looks alive', () => {
   }
 })
 
-test('P1: a foreign object at the lock path blocks the save visibly', { skip: !POSIX && 'posix symlink semantics' }, async () => {
+test('a foreign object at the lock path blocks the save visibly', { skip: !POSIX && 'posix symlink semantics' }, async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -135,9 +131,7 @@ test('P1: a foreign object at the lock path blocks the save visibly', { skip: !P
   }
 })
 
-// ── 复审 P2：retry 之后的新结算是另一次调用，实时面板不能先少算 ───────────────
-
-test('P2: a retry without a live settlement still makes the next one an extra call', async () => {
+test('a retry without a live settlement still makes the next one an extra call', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)])) // turn 1 step 1 = 115, already in the log
@@ -161,7 +155,7 @@ test('P2: a retry without a live settlement still makes the next one an extra ca
   }
 })
 
-test('P2: a retry recorded before a restart still counts the next settlement once more', async () => {
+test('a retry recorded before a restart still counts the next settlement once more', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -179,9 +173,7 @@ test('P2: a retry recorded before a restart still counts the next settlement onc
   }
 })
 
-// ── 复审 P2：等锁不能冻结宿主的事件循环 ────────────────────────────────────
-
-test('P2: waiting for the cache lock does not freeze the event loop', { skip: !POSIX && 'posix lock file semantics' }, async () => {
+test('waiting for the cache lock does not freeze the event loop', { skip: !POSIX && 'posix lock file semantics' }, async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -219,9 +211,7 @@ test('P2: waiting for the cache lock does not freeze the event loop', { skip: !P
   }
 })
 
-// ── 复审 P2：home 内的软链缓存目录要照常可用 ────────────────────────────────
-
-test('P2: a cache directory symlinked inside the home still gets written', { skip: !POSIX && 'posix symlink semantics' }, () => {
+test('a cache directory symlinked inside the home still gets written', { skip: !POSIX && 'posix symlink semantics' }, () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -241,9 +231,7 @@ test('P2: a cache directory symlinked inside the home still gets written', { ski
   }
 })
 
-// ── 复审 P3：比自己新的缓存只读不写 ────────────────────────────────────────
-
-test('P3: a cache written by a newer build is never overwritten', async () => {
+test('a cache written by a newer build is never overwritten', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -281,9 +269,7 @@ test('a schema upgrade after load preserves the new cache and the previous backu
   assert.equal(readFileSync(`${file}.bak`, 'utf8'), backup)
 })
 
-// ── 复审 P3：slots / closedSlots 不再无限增长 ───────────────────────────────
-
-test('P3: saved live slots are pruned once the log holds the call', async () => {
+test('saved live slots are pruned once the log holds the call', async () => {
   const h = makeHome()
   try {
     writeFileSync(h.file, frame([header(), call(1)]))
@@ -303,7 +289,7 @@ test('P3: saved live slots are pruned once the log holds the call', async () => 
   }
 })
 
-test('P3: 主文件缺失时，.bak 里的更高版本同样只读不写', async (t) => {
+test('主文件缺失时，.bak 里的更高版本同样只读不写', async (t) => {
   const h = makeHome()
   t.after(() => rmSync(h.root, { recursive: true, force: true }))
   writeFileSync(h.file, frame([header(), call(1)]))
@@ -320,7 +306,7 @@ test('P3: 主文件缺失时，.bak 里的更高版本同样只读不写', async
   assert.equal(readFileSync(`${file}.bak`, 'utf8'), newer)
 })
 
-test('P3: dispose 之后不再排新的保存', async (t) => {
+test('dispose 之后不再排新的保存', async (t) => {
   const h = makeHome()
   t.after(() => rmSync(h.root, { recursive: true, force: true }))
   writeFileSync(h.file, frame([header(), call(1)]))
