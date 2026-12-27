@@ -1,5 +1,17 @@
 # Changelog / 更新日志
 
+## 0.4.5
+
+### 中文
+
+- 快速切换客户端时，面板会等最新选择的数据到达再显示，避免短暂混用上一次的数字和新布局。覆盖同一会话同时打开中英文面板的情况。
+- 包含 0.4.4 的命中率、跨客户端去重、历史缓存恢复和常用操作改进。
+
+### English
+
+- A panel waiting for fresh data now follows the latest client selection. Rapid switches no longer pair an earlier total with the new layout, including when the same chat is open in two languages.
+- Includes the hit rate, duplicate detection, cache recovery and Quick actions improvements from 0.4.4.
+
 ## 0.4.4
 
 ### 中文

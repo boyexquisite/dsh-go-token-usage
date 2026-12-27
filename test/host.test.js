@@ -800,6 +800,33 @@ test('a native view never pairs a new filter with the previous throttled data', 
   assert.ok(!('then' in panel.view(scope, caps)), 'a settled view returns immediately')
 })
 
+test('a second filter change while a native view waits uses the newer bridge flush', async t => {
+  const { panel, scope, act } = await peerPanel(t)
+  const caps = { locale: 'en-US' }
+  const first = Promise.withResolvers()
+  let pending, flushed, timer
+  t.after(panel.data(scope, data => {
+    pending = data.selectedSource
+    if (timer !== undefined) return
+    timer = setTimeout(() => {
+      timer = undefined
+      flushed = pending
+      first.resolve()
+    }, flushed ? 250 : 120)
+  }, caps))
+  t.after(panel.data(scope, () => {}, { locale: 'zh-CN' }))
+  t.after(() => clearTimeout(timer))
+  act('filter', 'dsh')
+  const request = panel.view(scope, caps)
+  await first.promise
+  assert.equal(flushed, 'dsh')
+  act('filter', 'all')
+  const view = await request
+  assert.match(JSON.stringify(view), /data\.clientShare\.labels/)
+  assert.equal(flushed, 'all')
+  assert.ok(!('then' in panel.view(scope, caps)))
+})
+
 test('a revoked client cannot reach the clipboard before the next poll', async t => {
   const { peer, act, selected } = await peerPanel(t)
   assert.match(act('copy')[0].text, /817/)
