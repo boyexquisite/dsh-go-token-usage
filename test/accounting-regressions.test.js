@@ -910,3 +910,26 @@ for (const source of ['codex', 'antigravity', 'claude']) {
     assert.deepEqual(counts(warm, source), [150, 2])
   })
 }
+
+test('long Codex logs keep counting after an oversized row without relaxing other file limits', async t => {
+  const f = fixture(t, 'codex')
+  const ledger = f.create()
+  const sample = n => JSON.stringify({
+    type: 'event_msg', ordinal: n, timestamp: now + n,
+    payload: { type: 'token_count', info: { total_token_usage: {
+      input_tokens: n * 100, output_tokens: 0, cached_input_tokens: n * 90,
+    } } },
+  })
+  fs.writeFileSync(f.file, sample(1) + '\n')
+  fs.truncateSync(f.file, 129 * 1024 * 1024)
+  fs.appendFileSync(f.file, '\n' + sample(2) + '\n')
+  await ledger.refresh()
+  assert.deepEqual(counts(ledger, 'codex'), [200, 2])
+  assert.equal(ledger.sourceState('codex').oversizedLogs, 0)
+  assert.equal(ledger.sourceState('codex').scanErrors, 1)
+  assert.equal((await ledger.recount('codex')).totals.calls, 2)
+  fs.truncateSync(f.file, 513 * 1024 * 1024)
+  await ledger.refresh()
+  assert.equal(ledger.sourceState('codex').oversizedLogs, 1)
+  assert.deepEqual(counts(ledger, 'codex'), [200, 2])
+})

@@ -758,3 +758,28 @@ test('unchanged cumulative usage resolves an ambiguous cache-write echo without 
     }
   }
 })
+
+test('long tool rows keep line order, escaped usage fields and anonymous file identity', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'codex-tool-rows-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'sample.jsonl')
+  const tool = text => JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', text } })
+  const usage = { input_tokens: 100, cached_input_tokens: 84, output_tokens: 5 }
+  const charge = JSON.parse(tcLine(usage, usage))
+  delete charge.ordinal
+  charge.padding = 'x'.repeat(4096)
+  const escaped = JSON.stringify(charge).replace('token_count', 'token_\\u0063ount')
+  const content = text => [tool(text), tool('工具'.repeat(40_000)), ctxLine('m'), escaped].join('\n')
+  const body = metaLine('active') + '\n' + content('x'.repeat(1024))
+  writeFileSync(file, body)
+  const { record, events } = await parseCodexLog(file)
+  assert.equal(record.partial, false)
+  assert.deepEqual(events.map(e => [e.eventId, e.model, e.total, e.cacheRead]), [['codex:active:5', 'm', 105, 84]])
+  await assert.rejects(parseCodexLog(file, { maxLogBytes: 4096 }), /too large/)
+  await assert.rejects(parseCodexLog(file, { maxLines: 4 }), /too many log lines/)
+  const anonymous = async text => {
+    writeFileSync(file, '{}\n' + content(text))
+    return (await parseCodexLog(file)).record.id
+  }
+  assert.notEqual(await anonymous('x'.repeat(1024)), await anonymous('y'.repeat(1024)))
+})
