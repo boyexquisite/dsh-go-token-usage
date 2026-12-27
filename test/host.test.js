@@ -1037,3 +1037,64 @@ test('closing a burst of active panels restores the filter cache limit', async t
   assert.equal(pull(panel.data, { sessionId: 'busy-0' }, opts.locale).selectedSource, 'all')
   assert.equal(pull(panel.data, { sessionId: 'busy-71' }, opts.locale).selectedSource, 'claude')
 })
+
+function coldPanel(t) {
+  const { home, imageDir, ctx, captures } = setup({ now: () => NOW })
+  const panel = captures.panels.usage
+  const scope = { sessionId: 'session-aaa' }
+  const act = id => panel.actions[id](scope, { locale: 'en-US' })
+  t.after(() => {
+    ctx._dispose()
+    for (const dir of [home, imageDir]) rmSync(dir, { recursive: true, force: true })
+  })
+  return { panel, scope, act, imageDir }
+}
+
+test('first-frame copy waits for billed usage, then remains immediate', async t => {
+  const { panel, scope, act } = coldPanel(t)
+  let latest
+  t.after(panel.data(scope, value => { latest = value }, { locale: 'zh-CN' }))
+  assert.equal(latest.updated, '正在扫描')
+  const first = act('copy')
+  assert.ok(first.pending)
+  const copied = await first.result()
+  assert.equal(copied[0].type, 'copy')
+  assert.match(copied[0].text, /2,851 tokens/)
+  assert.doesNotMatch(copied[0].text, /Scanning/)
+  assert.doesNotMatch(latest.updated, /正在扫描/)
+  assert.deepEqual(act('copy'), copied)
+})
+
+test('first-frame image uses the same completed scan as the clipboard', { skip: !canRender() }, async t => {
+  const { act } = coldPanel(t)
+  const [card, copy] = await Promise.all([act('export').result(), act('copy').result()])
+  assert.match(copy[0].text, /2,851 tokens/)
+  const { imageCaption } = card.find(e => e.type === 'patch').data
+  assert.match(imageCaption, /2\.85k tokens/)
+  assert.match(imageCaption, /98\.9%/)
+})
+
+for (const id of ['copy', 'export']) {
+  test('pending ' + id + ' cancels on opt-out without releasing stale data', async t => {
+    const { act, imageDir } = coldPanel(t)
+    const waiting = act(id).result()
+    act('disable-external')
+    assert.deepEqual(await waiting, [])
+    assert.deepEqual(readdirSync(imageDir), [])
+    await act('refresh').result()
+    assert.match(act('copy')[0].text, /2,851 tokens/)
+  })
+
+  test('slow initial ' + id + ' never publishes an empty snapshot', async t => {
+    const { act, imageDir } = coldPanel(t)
+    const expire = triggerSlowAction(t)
+    const waiting = act(id).result()
+    expire()
+    const reply = await waiting
+    assert.equal(reply.type, 'toast')
+    assert.match(reply.text, /scanning/i)
+    assert.deepEqual(readdirSync(imageDir), [])
+    await act('refresh').result()
+    assert.match(act('copy')[0].text, /2,851 tokens/)
+  })
+}

@@ -342,3 +342,24 @@ test('normal polling retries temporary open failures for all log formats without
   assert.equal(totalTokens(ledger.allTime()), 235)
   for (const path of errors.keys()) assert.equal(attempts.get(path), path === permanent ? 1 : 2)
 })
+
+for (const deferred of [false, true]) {
+  test('a newly enabled client joins the last scan notification, deferred=' + deferred, async t => {
+    const { ledger } = fixture(t)
+    let second, calls = 0
+    const start = () => {
+      ledger.setExternalSources({ codex: true })
+      second = ledger.refresh()
+    }
+    ledger.listen(reason => {
+      if (reason !== 'scan' || ++calls !== 1) return
+      if (deferred) queueMicrotask(start)
+      else start()
+    })
+    await ledger.refresh()
+    await second
+    assert.equal(ledger.awaitingScan(), false)
+    assert.equal(calls, 2)
+    assert.equal(totalTokens(ledger.allTime()), 180)
+  })
+}
