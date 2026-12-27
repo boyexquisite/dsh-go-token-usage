@@ -16,24 +16,37 @@ const PKG = dirname(dirname(fileURLToPath(import.meta.url)))
 const REAL_ASSETS = join(PKG, 'assets')
 const NOW = Date.now()
 
-/**
- * Assets are as much of an input as the code: start from the real ones.
- */
+// A live host can create and retire private usage images during npm test.
+// Only the static files are test inputs.
+const STATIC_ASSETS = ['.gitkeep', 'placeholder.png']
 const repoAssets = () =>
-  readdirSync(REAL_ASSETS)
-    .sort()
+  STATIC_ASSETS
     .map((name) => `${name}:${createHash('sha256').update(readFileSync(join(REAL_ASSETS, name))).digest('hex').slice(0, 16)}`)
 
 /** A throwaway copy of the package (lib + scripts + assets + manifest). */
-function tempPackage() {
+function tempPackage(assets = REAL_ASSETS) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-assets-pkg-'))
-  for (const entry of ['lib', 'bin', 'scripts', 'assets', 'package.json', 'cordis.patch.yml', 'README.md', 'README.en.md', 'LICENSE', 'CHANGELOG.md']) {
+  mkdirSync(join(root, 'assets'))
+  for (const name of STATIC_ASSETS) cpSync(join(assets, name), join(root, 'assets', name))
+  for (const entry of ['lib', 'bin', 'scripts', 'package.json', 'cordis.patch.yml', 'README.md', 'README.en.md', 'LICENSE', 'CHANGELOG.md']) {
     cpSync(join(PKG, entry), join(root, entry), { recursive: true })
   }
   return root
 }
 
 const images = (root) => readdirSync(join(root, 'assets')).filter((name) => /^usage-/.test(name))
+
+test('isolated render fixtures leave pre-existing usage cards in the source only', t => {
+  const source = tempPackage()
+  t.after(() => rmSync(source, { recursive: true, force: true }))
+  const assets = join(source, 'assets')
+  const card = join(assets, 'usage-20261227-120000-p123xabcdef0123456789.png')
+  writeFileSync(card, 'fixture')
+  const copy = tempPackage(assets)
+  t.after(() => rmSync(copy, { recursive: true, force: true }))
+  assert.deepEqual(readdirSync(join(copy, 'assets')).sort(), STATIC_ASSETS)
+  assert.equal(readFileSync(card, 'utf8'), 'fixture')
+})
 
 /** The repository assets must be byte-identical to before the test started. */
 function assertRepoUntouched(before) {
