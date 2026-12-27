@@ -588,3 +588,134 @@ test('an ambiguous Claude request does not silently collapse two distinct respon
   assert.equal(record.totals.input, 40)
   assert.equal(record.totals.cached, 160)
 })
+
+for (const first of ['input', 'output']) {
+  test(`rotated Claude logs join a cached ${first} block without charging unrelated calls twice`, async t => {
+    const { file, root, home, options } = fixture(t)
+    options.env.DSH_TOKEN_USAGE_SOURCES = 'claude'
+    const head = [block(1), row('unrelated')].join('\n')
+    const tail = block(3)
+    writeFileSync(file, first === 'input' ? head : tail)
+    const original = new UsageLedger(options)
+    await original.refresh()
+    original.dispose()
+    unlinkSync(file)
+    const copy = join(root, 'copy.jsonl')
+    writeFileSync(copy, first === 'input' ? tail : head)
+    for (let boot = 0; boot < 4; boot++) {
+      const l = new UsageLedger(options)
+      t.after(() => l.dispose())
+      await l.refresh()
+      assert.deepEqual(l.allTime('claude'), { input: 30, cached: 980, cacheWrite: 28, output: 90, reasoning: 0, calls: 2 })
+      assert.equal(l.allCacheCoverage('claude').prompt, 1038)
+      assert.equal(l.allCacheCoverage('claude').withCounters, 2)
+      const cmp = l.compareRecount(await l.recount('claude'), 'claude')
+      assert.equal(cmp.unexplainedTokens + cmp.unexplainedCalls + cmp.detailMismatches, 0)
+      if (boot === 1) unlinkSync(copy)
+      if (boot === 2) writeFileSync(file, first === 'input' ? head : tail)
+      l.dispose()
+    }
+    const index = readFileSync(join(home, 'cache', 'dsh-go-token-usage', 'external-index.json'), 'utf8')
+    assert.doesNotMatch(index, /private-message-id|private-chat-text|private words|unrelated/)
+  })
+}
+
+for (const reverse of [false, true]) {
+  test(`Claude blocks seen by separate hosts can meet after both files disappear, reverse=${reverse}`, async t => {
+    const { file, root, options } = fixture(t)
+    options.env.DSH_TOKEN_USAGE_SOURCES = 'claude'
+    const input = new UsageLedger(options), output = new UsageLedger(options)
+    writeFileSync(file, block(1))
+    await input.refresh()
+    unlinkSync(file)
+    await input.refresh()
+    const path = join(root, 'output.jsonl')
+    writeFileSync(path, block(3))
+    await output.refresh()
+    unlinkSync(path)
+    await output.refresh()
+    for (const host of reverse ? [output, input] : [input, output]) host.dispose()
+    const warm = new UsageLedger(options)
+    t.after(() => warm.dispose())
+    assert.equal(totalTokens(warm.allTime()), 1018)
+    await warm.refresh()
+    assert.equal(totalTokens(warm.allTime()), 1018)
+    assert.equal(warm.allTime().calls, 1)
+    assert.equal(warm.allCacheCoverage().prompt, 938)
+  })
+}
+
+test('corrupt Claude reading details cannot change or discard the cached bill', async t => {
+  const { file, root, home, options } = fixture(t)
+  options.env.DSH_TOKEN_USAGE_SOURCES = 'claude'
+  writeFileSync(file, block(1))
+  const original = new UsageLedger(options)
+  await original.refresh()
+  original.dispose()
+  unlinkSync(file)
+  const cache = join(home, 'cache', 'dsh-go-token-usage', 'external-index.json')
+  const data = JSON.parse(readFileSync(cache, 'utf8'))
+  data.claude.files[file].claudeReadings[0][2] = 123456789
+  writeFileSync(cache, JSON.stringify(data))
+  writeFileSync(join(root, 'tail.jsonl'), block(3))
+  const warm = new UsageLedger(options)
+  t.after(() => warm.dispose())
+  assert.equal(totalTokens(warm.allTime()), 941)
+  await warm.refresh()
+  assert.equal(totalTokens(warm.allTime()), 941)
+  assert.equal(warm.allTime().calls, 1)
+})
+
+test('a tight cache budget drops optional rows before bills and never replaces a good oversized index', async t => {
+  const { file, home, options } = fixture(t)
+  options.env.DSH_TOKEN_USAGE_SOURCES = 'claude'
+  writeFileSync(file, Array.from({ length: 100 }, (_, i) => row('id-' + i)).join('\n'))
+  const sizeProbe = new UsageLedger(options)
+  await sizeProbe.refresh()
+  sizeProbe.dispose()
+  const cache = join(home, 'cache', 'dsh-go-token-usage', 'external-index.json')
+  const data = JSON.parse(readFileSync(cache, 'utf8'))
+  assert.equal(data.claude.files[file].claudeReadings.length, 100)
+  delete data.claude.files[file].claudeReadings
+  delete data.claude.files[file].readingChecksum
+  const maxCacheBytes = Buffer.byteLength(JSON.stringify(data)) + 50
+  unlinkSync(cache)
+  const limited = new UsageLedger({ ...options, maxCacheBytes })
+  await limited.refresh()
+  limited.dispose()
+  const saved = readFileSync(cache, 'utf8')
+  assert.ok(Buffer.byteLength(saved) <= maxCacheBytes)
+  assert.equal(JSON.parse(saved).claude.files[file].claudeReadings, undefined)
+  const warm = new UsageLedger({ ...options, maxCacheBytes })
+  assert.equal(totalTokens(warm.allTime()), 11000)
+  appendFileSync(file, '\n' + Array.from({ length: 25 }, (_, i) => row('new-' + i)).join('\n'))
+  await warm.refresh()
+  assert.equal(totalTokens(warm.allTime()), 13750)
+  warm.dispose()
+  assert.equal(readFileSync(cache, 'utf8'), saved)
+  assert.equal(warm.sourceState('claude').cacheIssue, 'oversized')
+})
+
+test('a larger copy can still hold an earlier reading for one of the same responses', async t => {
+  const { file, root, options } = fixture(t)
+  options.env.DSH_TOKEN_USAGE_SOURCES = 'claude'
+  const usage = (id, output, cached, time) => {
+    const event = JSON.parse(row(id, output, cached))
+    event.timestamp = now + time
+    return JSON.stringify(event)
+  }
+  writeFileSync(file, [usage('one', 80, 1200, 4), usage('two', 3, 900, 1)].join('\n'))
+  const initial = new UsageLedger(options)
+  await initial.refresh()
+  initial.dispose()
+  unlinkSync(file)
+  writeFileSync(join(root, 'new.jsonl'), [usage('one', 3, 900, 1), usage('two', 180, 1600, 5)].join('\n'))
+  const warm = new UsageLedger(options)
+  t.after(() => warm.dispose())
+  await warm.refresh()
+  assert.deepEqual(warm.allTime('claude'), {
+    input: 30, output: 260, cached: 2800, cacheWrite: 10, calls: 2, reasoning: 0,
+  })
+  assert.equal(warm.allCacheCoverage('claude').prompt, 2840)
+  assert.equal(warm.compareRecount(await warm.recount('claude'), 'claude').unexplainedTokens, 0)
+})
