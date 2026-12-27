@@ -303,3 +303,42 @@ test('file summaries track disappearance, reappearance, switching directories an
   assert.equal(ledger.meta().newest, original.newest + 1200)
   assert.equal(ledger.meta('claude').newest, original.newest)
 })
+
+test('normal polling retries temporary open failures for all log formats without reopening bad data', async t => {
+  const { ledger, dir, opts } = fixture(t)
+  const dsh = join(opts.home, 'sessions', 'project', 'session-a')
+  fs.mkdirSync(dsh, { recursive: true })
+  const header = { type: 'session', id: 'session-a', createdAt: Date.now() }
+  const row = { type: 'assistant/message', seq: 1, data: { usage: { inputTokens: 55 } } }
+  const file = join(dsh, 'session.v4.jsonl.zstd')
+  fs.writeFileSync(file, zstdCompressSync(Buffer.from(JSON.stringify(header) + '\n' + JSON.stringify(row) + '\n')))
+  const permanent = join(dir, 'denied.jsonl')
+  fs.writeFileSync(permanent, '{}\n')
+  const errors = new Map([
+    [file, 'EMFILE'], [join(dir, 'one.jsonl'), 'EAGAIN'], [permanent, 'EACCES'],
+    [join(opts.externalSources.codex.dir, 'one.jsonl'), 'EBUSY'],
+  ])
+  const attempts = new Map()
+  const { open } = fsp
+  t.mock.method(fsp, 'open', (file, ...args) => {
+    const code = errors.get(file)
+    if (code) {
+      const count = (attempts.get(file) ?? 0) + 1
+      attempts.set(file, count)
+      if (count === 1 || code === 'EACCES') throw Object.assign(new Error(code), { code })
+    }
+    return open(file, ...args)
+  })
+  let clock = 1
+  t.mock.method(performance, 'now', () => clock)
+  ledger.setExternalSources({ codex: true })
+  await ledger.refresh()
+  assert.equal(totalTokens(ledger.allTime()), 0)
+  assert.equal(attempts.size, 4)
+  await ledger.refresh()
+  assert.deepEqual([...attempts.values()], [1, 1, 1, 1])
+  clock += 20_000
+  await ledger.refresh()
+  assert.equal(totalTokens(ledger.allTime()), 235)
+  for (const path of errors.keys()) assert.equal(attempts.get(path), path === permanent ? 1 : 2)
+})

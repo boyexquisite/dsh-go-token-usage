@@ -497,3 +497,25 @@ sqliteTest('alternate metadata columns and a bad leading timestamp blob keep the
   writer.exec('ALTER TABLE trajectory_meta RENAME COLUMN trajectory_id TO cascade_id')
   assert.equal((await parseAntigravityDb(file)).record.id, 'fallback')
 })
+
+sqliteTest('a short exclusive lock preserves prior usage and recovers without a file change', async (t, { writer, root }) => {
+  writer.exec('PRAGMA journal_mode=DELETE')
+  const ledger = databaseLedger(t, root)
+  await ledger.refresh()
+  assert.equal(totalTokens(ledger.allTime()), 680)
+  writer.prepare('INSERT INTO gen_metadata(idx, data) VALUES (1, ?)').run(
+    encodeGenMetadataBlob({ mus: { responseId: 'second', input: 22 } }))
+  writer.exec('BEGIN EXCLUSIVE')
+  try {
+    await ledger.refresh()
+    assert.equal(ledger.sourceState('antigravity').scanErrors, 1)
+    assert.equal(totalTokens(ledger.allTime()), 680)
+  } finally {
+    writer.exec('ROLLBACK')
+  }
+  await ledger.refresh()
+  assert.equal(ledger.sourceState('antigravity').scanErrors, 0)
+  assert.equal(totalTokens(ledger.allTime()), 702)
+  await ledger.refresh()
+  assert.equal(ledger.external.get('antigravity').parsedFiles, 0)
+})
