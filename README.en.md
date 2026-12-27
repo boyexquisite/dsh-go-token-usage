@@ -5,9 +5,11 @@
 View token usage in the Plugins tab of [dsh-go](https://github.com/ccch1mneyyy/dsh-Go). The plugin starts with the current host's DSH sessions. You can also enable **Codex CLI, Antigravity CLI and Claude Code** individually. The panel, composer strip and per-turn notes all use local data.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg" width="270" alt="Where to find the panel in the app">
-  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/preview.en.png" width="356" alt="Usage card with sample data for four clients">
+  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/controls.en.png" width="323" alt="Example layout of the client selector and quick actions">
+  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/preview.en.png" width="323" alt="Usage card with sample data for four clients">
 </p>
+
+[Find the plugin in the app (earlier version)](https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg)
 
 ## Install or upgrade
 

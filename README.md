@@ -5,9 +5,11 @@
 在 [dsh-go](https://github.com/ccch1mneyyy/dsh-Go) 的「插件」页签查看 Token 用量。默认只统计当前主机的 DSH 会话，可单独开启 **Codex CLI、Antigravity CLI（反重力）和 Claude Code**。面板、输入框上方的状态条和回复脚注都使用本地数据。
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg" width="270" alt="App 对话详情里的插件入口">
-  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/preview.png" width="356" alt="四个客户端的用量卡，使用示例数据">
+  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/controls.png" width="323" alt="客户端选择与常用操作布局示例">
+  <img src="https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/preview.png" width="323" alt="四个客户端的用量卡，使用示例数据">
 </p>
+
+[查看 App 入口（旧版截图）](https://raw.githubusercontent.com/boyexquisite/dsh-go-token-usage/main/docs/panel.jpg)
 
 ## 安装与升级
 
