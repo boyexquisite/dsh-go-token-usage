@@ -67,7 +67,7 @@ Image generation requires Python 3 and Pillow on the host. Set `DSH_TOKEN_USAGE_
 - Antigravity and Claude deduplicate responses across files. Stable response IDs and recorded counters let the plugin select the more complete reading per response across copies of a database and join Claude blocks written to separate logs. File totals alone cannot reveal individual calls in older caches.
 - The external index defaults to a 64 MiB limit. When space runs low, it drops optional per-response readings from older, readable logs first. If the totals still exceed the limit, the plugin keeps the previous index and displays a warning.
 - DSH uses `index.json` v11 and reads v6–v10. External clients use `external-index.json` v1 with settings in `external-config.json`. Newer formats and files belonging to a different user are protected from replacement.
-- The plugin requires Node 22.19+ and a compatible DSH host. The tested DSH `0.3.0-rc.2` package declares Node `^24.22.3 || >=26.13.1`. On Android proot and FUSE the scanner checks actual file types and supports links within the log root. Set `DSH_HOME` to an ordinary writable directory. Use WSL on Windows because the installer cannot execute `.cmd` or `.bat` shims directly.
+- The plugin requires Node 22.19+ and a compatible DSH host. DSH `0.3.0-rc.2` and `0.4.0-rc.1` both declare Node `^24.22.3 || >=26.13.1`. On Android proot and FUSE the scanner checks actual file types and supports links within the log root. Set `DSH_HOME` to an ordinary writable directory. Use WSL on Windows because the installer cannot execute `.cmd` or `.bat` shims directly.
 
 </details>
 
