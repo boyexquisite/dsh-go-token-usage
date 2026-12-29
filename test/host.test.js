@@ -1125,3 +1125,42 @@ for (const id of ['copy', 'export']) {
     assert.match(act('copy')[0].text, /2,851 tokens/)
   })
 }
+
+test('live finished attempts survive delayed arrival, restart and log catch-up', async t => {
+  const { home, imageDir, ctx, captures, handlers } = setup({ externalSources: false })
+  const scope = { sessionId: 'session-finished' }
+  const locale = { locale: 'zh-CN' }
+  const panel = captures.panels.usage
+  const first = { type: 'assistant/attempt', seq: 1, time: NOW, data: { turn: 1, step: 1, stream: [
+    { type: 'chunk', chunk: { type: 'usage', usage: {inputTokens: 100, outputTokens: 0} } },
+    { type: 'chunk', chunk: { type: 'finish', reason: 'error' } },
+  ] } }
+  const next = JSON.parse(call(2, 1, 60, 0, 0))
+  next.data.step = 1
+  let restarted
+  t.after(() => {
+    ctx._dispose()
+    restarted?.dispose()
+    for (const dir of [home, imageDir]) rmSync(dir, { recursive: true, force: true })
+  })
+  await panel.actions.refresh(scope, locale).result()
+  for (const event of [next, first, first]) handlers['session/event']({ id: scope.sessionId }, event)
+  const shown = pull(panel.data, scope, 'zh-CN')
+  assert.equal(shown.session.total, '160')
+  assert.equal(shown.session.calls, '1/2') // Only the second call reports cache counters.
+  ctx._dispose()
+  restarted = new UsageLedger({home, externalSources: false})
+  const check = () => {
+    const totals = restarted.session(scope.sessionId)
+    assert.equal(totals.input, 160)
+    assert.equal(totals.calls, 2)
+  }
+  check()
+  const dir = join(home, 'sessions', 'proj', scope.sessionId)
+  mkdirSync(dir, {recursive: true})
+  for (const rows of [[first], [first, next]]) {
+    writeFileSync(join(dir, 'session.v4.jsonl.zstd'), z([header(scope.sessionId), ...rows.map(x => JSON.stringify(x))]))
+    await restarted.refresh()
+    check()
+  }
+})

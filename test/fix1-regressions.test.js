@@ -225,11 +225,17 @@ test('a lock held by another process is waited for, a stale one is stolen', { sk
     writeFileSync(h.file, frame([header(), call(1)]))
     mkdirSync(h.cache, { recursive: true })
     const lock = join(h.cache, 'index.json.lock')
-    // 另一个实例正在合并：拿住锁 250ms。
+    // 先等保存方就绪再计时。原测试持锁 250ms，正好撞上 dispose 的
+    // 250ms 等待上限，忙碌的 CI 上常在锁释放前一拍超时。
+    const ready = join(h.cache, 'dispose.ready')
     const holder = spawn(process.execPath, ['-e', `
       const fs = require('node:fs')
       fs.writeFileSync(${JSON.stringify(lock)}, 'holder')
-      setTimeout(() => { try { fs.unlinkSync(${JSON.stringify(lock)}) } catch {} }, 250)
+      const timer = setInterval(() => {
+        if (!fs.existsSync(${JSON.stringify(ready)})) return
+        clearInterval(timer)
+        setTimeout(() => fs.unlinkSync(${JSON.stringify(lock)}), 140)
+      }, 5)
     `], { stdio: 'ignore' })
     try {
       const deadline = Date.now() + 5000
@@ -237,9 +243,10 @@ test('a lock held by another process is waited for, a stale one is stolen', { sk
       assert.ok(existsSync(lock), 'the holder created the lock')
       const ledger = new UsageLedger({ home: h.root, now: () => NOW })
       ledger.noteLive(SESSION, 2, NOW, { input: 1, cached: 1, cacheWrite: 0, output: 1, reasoning: 0, calls: 1 }, 'm1', 2, 'p', 1)
-      const started = Date.now()
+      const started = performance.now()
+      writeFileSync(ready, '')
       ledger.dispose()
-      const waited = Date.now() - started
+      const waited = performance.now() - started
       assert.ok(waited >= 120, `the save waited for the other process (${waited}ms)`)
       assert.ok(existsSync(join(h.cache, 'index.json')), 'the snapshot was written after the lock was released')
       assert.equal(existsSync(lock), false, 'the lock is released')

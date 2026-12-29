@@ -26,7 +26,7 @@ const retry = seq => ({ type: 'llm/retry-started', seq, time: now + seq, data: {
 function live(ledger, event) {
   if (event.type === 'llm/retry-started') return ledger.noteRetryStarted(id, 1, 1, event.seq)
   const v = settlementOf(event)
-  ledger.noteLive(id, v.seq, v.time, v.totals, v.model, v.turn, v.provider, v.step, v.cacheCounters)
+  ledger.noteLive(id, v.seq, v.time, v.totals, v.model, v.turn, v.provider, v.step, v.cacheCounters, v.closesSlot)
 }
 
 function fixture(t, source) {
@@ -986,4 +986,49 @@ test('idle restarts keep the last distinct DSH backup without rewriting either f
   fs.writeFileSync(f.cache + '.bak', '{')
   assert.deepEqual(await restart(), current)
   assert.deepEqual(fs.readFileSync(f.cache + '.bak'), current)
+})
+
+const finished = (seq, n) => ({
+  type: 'assistant/attempt', seq, time: now + seq,
+  data: { turn: 1, step: 1, stream: [
+    { type: 'chunk', chunk: { type: 'usage', usage: message(seq, n).data.usage } },
+    { type: 'chunk', chunk: { type: 'finish', reason: 'error' } },
+  ] },
+})
+
+test('finished attempt closes the replacement slot after settling, including equal buckets', async t => {
+  const f = fixture(t)
+  const a = f.create()
+  const first = finished(1, 100)
+  first.data.stream.pop()
+  f.log([first, finished(2, 100)])
+  await a.refresh()
+  assert.deepEqual(counts(a), [100, 1])
+  assert.equal(a.records.get(f.file).lastSlot, null)
+  live(a, message(3, 40))
+  assert.deepEqual(counts(a), [140, 2])
+  f.log([first, finished(2, 100), message(3, 40), message(4, 60)])
+  await a.refresh()
+  assert.deepEqual(counts(a), [160, 2])
+  const recount = await a.recount('dsh')
+  assert.equal(a.compareRecount(recount, 'dsh').unexplainedTokens, 0)
+})
+
+test('a v11 cache using pre-finish accounting is rescanned exactly once', async t => {
+  const f = fixture(t)
+  f.log([finished(1, 100), message(2, 60)])
+  const seed = f.create()
+  await seed.refresh()
+  seed.dispose()
+  const data = JSON.parse(fs.readFileSync(f.cache))
+  const saved = data.files[f.file]
+  saved.coverageStamp = saved.coverageStamp.replace(/^[^:]+:/, 'read-v2:')
+  fs.writeFileSync(f.cache, JSON.stringify(data))
+  for (const parsed of [1, 0]) {
+    const ledger = f.create()
+    await ledger.refresh()
+    assert.equal(ledger.parsedFiles, parsed)
+    assert.deepEqual(counts(ledger), [160, 2])
+    ledger.dispose()
+  }
 })

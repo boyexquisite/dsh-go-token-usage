@@ -88,7 +88,7 @@ test('sumDays: works with a Map and skips missing days', () => {
   assert.equal(sum.calls, 3)
 })
 
-import { settlementOf, lastUsageSample } from '../lib/tally.js'
+import { settlementOf, lastUsageSample, settlementSample } from '../lib/tally.js'
 
 test('settlementOf: message usage, attempt stream sample, compaction excluded', () => {
   const message = { type: 'assistant/message', seq: 4, time: 1000, data: { turn: 2, step: 3, usage: { inputTokens: 1, cacheReadTokens: 2, cacheWriteTokens: 3, outputTokens: 4, reasoningTokens: 5 }, message: { source: { provider: 'deepseek', model: 'm1' } } } }
@@ -131,4 +131,26 @@ test('cached counters must be integers and the total must be exact', () => {
   assert.equal(sanitizeBucket({ ...base, cached: Number.MAX_SAFE_INTEGER }), undefined)
   assert.deepEqual(sanitizeCoverage({ a: 0.5, b: 2, c: 1e20 }), { b: 2 })
   assert.equal(usageOf(event({ inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 5 })), undefined)
+})
+
+test('only settled attempts with a finish chunk close the slot, using their last stream sample', () => {
+  const direct = { inputTokens: 3, outputTokens: 5, cost: 99 }
+  const last = { inputTokens: 2, outputTokens: 4, cost: 1 }
+  const usage = { type: 'chunk', chunk: { type: 'usage', usage: last } }
+  const finish = { type: 'chunk', chunk: { type: 'finish', reason: 'error' } }
+  const data = { usage: direct, stream: [usage, finish] }
+  const msg = { type: 'assistant/message', data }
+  const attempt = { type: 'assistant/attempt', data }
+  assert.equal(settlementSample(msg), direct)
+  assert.equal(settlementOf(msg).closesSlot, undefined)
+  assert.equal(settlementSample(attempt), last)
+  assert.equal(settlementOf(attempt).closesSlot, true)
+  delete data.usage
+  assert.equal(settlementSample(msg), last)
+  assert.equal(settlementOf(msg).closesSlot, undefined)
+  data.stream = [usage]
+  assert.equal(settlementOf(attempt).closesSlot, undefined)
+  data.stream = [finish]
+  assert.equal(settlementOf(attempt), undefined)
+  assert.equal(settlementSample({type:'tool/result', data:{usage:direct}}), undefined)
 })
