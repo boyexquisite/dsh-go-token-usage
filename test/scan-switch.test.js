@@ -6,7 +6,7 @@ import fsp from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { UsageLedger } from '../lib/ledger.js'
-import { emptyExternalRecord, foldExternalEvents, streamTextLines } from '../lib/sources/common.js'
+import { emptyExternalRecord, foldExternalEvents, splitLines, streamTextLines } from '../lib/sources/common.js'
 import { normalizeUsageEvent, totalTokens } from '../lib/tally.js'
 
 function fixture(t) {
@@ -59,6 +59,30 @@ for (const action of ['disable', 'change directory', 'enable Codex', 'cancel Ver
     assert.equal(totalTokens(ledger.allTime()), action === 'enable Codex' ? 180 : action === 'change directory' ? 200 : 0)
   })
 }
+
+test('only oversized rows spend the discard budget, including a row split across chunks', async () => {
+  const options = { maxLineBytes: 3, maxOversizedBytes: 8 }
+  const chunks = [Buffer.from('abc\n1234\ndef\n56'), Buffer.from('78\nghi\n')]
+  assert.deepEqual(await Array.fromAsync(splitLines(chunks, options)), ['abc', 'def', 'ghi'])
+  async function* runaway() {
+    yield Buffer.from('1234\nabc\n56')
+    yield Buffer.from('789')
+    assert.fail('must stop before reading another chunk of an unterminated row')
+  }
+  await assert.rejects(Array.fromAsync(splitLines(runaway(), options)), /oversized log lines/)
+})
+
+test('log scans stop at the opening file size and enforce the discard budget on disk', async t => {
+  const { dir } = fixture(t)
+  const file = join(dir, 'snapshot.jsonl')
+  fs.writeFileSync(file, 'abc\ndef\n')
+  const options = { rootDir: dir, maxLogBytes: Infinity, maxLineBytes: 3, maxOversizedBytes: 4 }
+  const lines = streamTextLines(file, options)
+  assert.equal((await lines.next()).value, 'abc')
+  fs.appendFileSync(file, '12345')
+  assert.deepEqual(await Array.fromAsync(lines), ['def'])
+  await assert.rejects(Array.fromAsync(streamTextLines(file, options)), /oversized log lines/)
+})
 
 test('a cancelled log read stops even in a buffered chunk and closes the file', async t => {
   const { dir } = fixture(t)

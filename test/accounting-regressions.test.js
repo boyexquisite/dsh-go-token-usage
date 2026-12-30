@@ -941,21 +941,25 @@ test('Codex replaces a cached prefix once when a larger limit admits the complet
   }
 })
 
-test('Codex scans beyond 512 MiB, skips oversized rows and retains totals above 1 GiB', async t => {
+test('Codex reads past 1 GiB in both scans, flags oversized lines and respects an explicit file cap', async t => {
   const f = fixture(t, 'codex')
   const ledger = f.create()
   fs.writeFileSync(f.file, codexSample(1) + '\n')
-  fs.truncateSync(f.file, 512 * 1024 * 1024)
+  // One sparse oversized line. Check the usage after it without writing a GiB of fixture data.
+  fs.truncateSync(f.file, 1024 ** 3)
   fs.appendFileSync(f.file, '\n' + codexSample(2) + '\n')
   await ledger.refresh()
   assert.deepEqual(counts(ledger, 'codex'), [200, 2])
   assert.equal(ledger.sourceState('codex').oversizedLogs, 0)
   assert.equal(ledger.sourceState('codex').scanErrors, 1)
   assert.equal((await ledger.recount('codex')).totals.calls, 2)
-  fs.truncateSync(f.file, 1024 ** 3 + 1)
-  await ledger.refresh()
-  assert.equal(ledger.sourceState('codex').oversizedLogs, 1)
-  assert.deepEqual(counts(ledger, 'codex'), [200, 2])
+  ledger.dispose()
+
+  const limited = f.create({ maxLogBytes: 1024 ** 3 })
+  await limited.refresh()
+  assert.equal(limited.sourceState('codex').oversizedLogs, 1)
+  assert.deepEqual(counts(limited, 'codex'), [200, 2])
+  assert.equal((await limited.recount('codex')).totals.calls, 0)
 })
 
 for (const source of ['dsh', 'claude']) {
