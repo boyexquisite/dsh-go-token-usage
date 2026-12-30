@@ -8,7 +8,7 @@ import { makeAntigravityDb } from './antigravity-fixture.js'
 import { UsageLedger } from '../lib/ledger.js'
 import { settlementOf, totalTokens } from '../lib/tally.js'
 import { cardData } from '../lib/render.js'
-import { hitRateText, summaryText, usageData, verifyLine } from '../lib/view.js'
+import { clientStatusLabel, hitRateText, summaryText, usageData, verifyLine } from '../lib/view.js'
 import { parseCodexLog } from '../lib/sources/codex.js'
 
 const now = new Date(2026, 11, 26, 11, 23).getTime()
@@ -42,9 +42,9 @@ function fixture(t, source) {
     for (const ledger of instances) ledger.dispose()
     fs.rmSync(home, { recursive: true, force: true })
   })
-  const create = () => {
+  const create = ({ maxLogBytes } = {}) => {
     const externalSources = source ? { [source]: { enabled: true, dir } } : false
-    const ledger = new UsageLedger({ home, now: () => now, externalSources })
+    const ledger = new UsageLedger({ home, now: () => now, externalSources, maxLogBytes })
     instances.push(ledger)
     return ledger
   }
@@ -911,24 +911,48 @@ for (const source of ['codex', 'antigravity', 'claude']) {
   })
 }
 
-test('long Codex logs keep counting after an oversized row without relaxing other file limits', async t => {
+const codexSample = n => JSON.stringify({
+  type: 'event_msg', ordinal: n, timestamp: now + n,
+  payload: { type: 'token_count', info: { total_token_usage: {
+    input_tokens: n * 100, output_tokens: 0, cached_input_tokens: n * 90,
+  } } },
+})
+
+test('Codex replaces a cached prefix once when a larger limit admits the complete rollout', async t => {
+  const f = fixture(t, 'codex')
+  const old = f.create({ maxLogBytes: 512 })
+  fs.writeFileSync(f.file, codexSample(1) + '\n')
+  await old.refresh()
+  const tool = JSON.stringify({ type: 'response_item', payload: { output: 'x'.repeat(1024) } })
+  fs.appendFileSync(f.file, tool + '\n' + codexSample(2) + '\n')
+  await old.refresh()
+  assert.deepEqual(counts(old, 'codex'), [100, 1])
+  assert.equal(clientStatusLabel(old.clientStates().codex, 'zh'), '部分异常')
+  old.dispose()
+
+  for (const parsed of [1, 0]) {
+    const ledger = f.create()
+    await ledger.refresh()
+    assert.equal(ledger.external.get('codex').parsedFiles, parsed)
+    assert.equal(clientStatusLabel(ledger.clientStates().codex, 'zh'), '正常')
+    assert.deepEqual(counts(ledger, 'codex'), [200, 2])
+    assert.equal(ledger.allTime('codex').cached, 180)
+    ledger.dispose()
+  }
+})
+
+test('Codex scans beyond 512 MiB, skips oversized rows and retains totals above 1 GiB', async t => {
   const f = fixture(t, 'codex')
   const ledger = f.create()
-  const sample = n => JSON.stringify({
-    type: 'event_msg', ordinal: n, timestamp: now + n,
-    payload: { type: 'token_count', info: { total_token_usage: {
-      input_tokens: n * 100, output_tokens: 0, cached_input_tokens: n * 90,
-    } } },
-  })
-  fs.writeFileSync(f.file, sample(1) + '\n')
-  fs.truncateSync(f.file, 129 * 1024 * 1024)
-  fs.appendFileSync(f.file, '\n' + sample(2) + '\n')
+  fs.writeFileSync(f.file, codexSample(1) + '\n')
+  fs.truncateSync(f.file, 512 * 1024 * 1024)
+  fs.appendFileSync(f.file, '\n' + codexSample(2) + '\n')
   await ledger.refresh()
   assert.deepEqual(counts(ledger, 'codex'), [200, 2])
   assert.equal(ledger.sourceState('codex').oversizedLogs, 0)
   assert.equal(ledger.sourceState('codex').scanErrors, 1)
   assert.equal((await ledger.recount('codex')).totals.calls, 2)
-  fs.truncateSync(f.file, 513 * 1024 * 1024)
+  fs.truncateSync(f.file, 1024 ** 3 + 1)
   await ledger.refresh()
   assert.equal(ledger.sourceState('codex').oversizedLogs, 1)
   assert.deepEqual(counts(ledger, 'codex'), [200, 2])
