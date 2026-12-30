@@ -27,6 +27,14 @@ Switch hosts or reopen the app to reload the plugin list. Restart DSH Web after 
 - Preview changes with `install --dry-run`. The default `--profile` is `web`. Use `--from` for an npm spec, tarball or directory. Local directories are copied to `$DSH_HOME/dsh-go/plugins/dsh-go-token-usage` before registration.
 - The installer checks each file from the [pinned bridge release](https://github.com/ccch1mneyyy/dsh-Go/tree/a043d6df6afbe773ac643c2e166096b5beec5675/runtime/bridge/dsh-go-bridge) against its SHA-256 digest. It backs up and migrates the unmodified previous release while preserving custom and separately installed bridges. If an older bridge returns HTTP 400 on DSH 0.3, check `status`. Use `bridge --force` only if you intend to replace local changes. The installer keeps `dsh-go-bridge.bak-<timestamp>` and attempts to restore it on registration failure. It always leaves the phone's built-in bridge in place.
 
+## Open a conversation sidebar
+
+Install once per host. In DSH Go, open **Plugins → Token usage** in a DSH, Codex or Antigravity conversation. DSH also works through ACP. The app keeps its built-in Usage tab.
+
+External panels require a compatible app and bridge, with DSH Web reachable on the same connection. Tested with DSH Go 2.3.3 and bridge 0.5.0. The installer pins the older bridge 0.4.0, which may show the panel only in DSH. With a newer bridge already in place, use `install --no-bridge` for just the plugin.
+
+DSH opens on **All**. Codex and Antigravity default to their own client when enabled. Choose **All** for a combined report. Opening the panel does not grant access to other logs. The strip, per-turn notes and peak-rate panel stay in native DSH conversations.
+
 ## Select clients
 
 Initially the plugin checks external log directories for existence and access. Expand **Multi-client usage** or the detection prompt to choose clients. **Enable all** also covers clients detected later. Upgrades keep saved choices. If you enabled only Codex and Antigravity before, you can now enable Claude separately.
@@ -38,7 +46,9 @@ Initially the plugin checks external log directories for existence and access. E
 | Antigravity CLI | `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/conversations/*.db` | `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR` |
 | Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/**/*.jsonl` | `DSH_TOKEN_USAGE_CLAUDE_DIR` |
 
-Without a saved choice you can set `DSH_TOKEN_USAGE_SOURCES=codex,claude` or `all` before starting the engine. The client menu lists enabled clients with detected or retained data. Choose **All** for their shares of lifetime usage. Disabling a client removes its contribution from totals and keeps its local history. Engines sharing a `DSH_HOME` share saved choices. The plugin rechecks them before copying or exporting. **This chat** always refers to the current DSH session. Subagents contribute to time windows and lifetime totals.
+Without a saved choice you can set `DSH_TOKEN_USAGE_SOURCES=codex,claude` or `all` before starting the engine. The client menu lists enabled clients with detected or retained data. Choose **All** for their shares of lifetime usage. Disabling a client removes its contribution from totals and keeps its local history. Engines sharing a `DSH_HOME` share saved choices. The plugin rechecks them before copying or exporting.
+
+**This chat** follows the open conversation. Missing records show a dash. When filtering to a different client, the panel names the current chat’s client and exports omit the out-of-scope chat. DSH subagents contribute to time windows and lifetime totals.
 
 ## Read the numbers
 

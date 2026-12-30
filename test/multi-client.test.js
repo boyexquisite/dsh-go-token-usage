@@ -104,6 +104,171 @@ function writeCodexFixture(codexDir) {
   return file
 }
 
+const sidebarScopes = {
+  dsh: { sessionId: 'session-main' },
+  acpDsh: { backend: 'acp:dsh', sessionId: 'ext:acp:dsh:session-main' },
+  codex: { backend: 'codex', sessionId: 'ext:codex:session-main' },
+  agy: { backend: 'acp:agy', sessionId: 'ext:acp:agy:session-main' },
+}
+
+// All three sources use the same session ID on purpose.
+async function sidebarFixture(t) {
+  const home = mkdtempSync(join(tmpdir(), 'mc-sidebar-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const codexDir = join(home, 'codex')
+  const antigravityDir = join(home, 'agy')
+  mkdirSync(antigravityDir)
+  writeDshHome(home)
+  const file = writeCodexFixture(codexDir)
+  const contents = readFileSync(file, 'utf8').replace('codex-sess-1', 'session-main')
+  writeFileSync(file, contents)
+  writeFileSync(join(codexDir, 'rollout-copy.jsonl'), contents)
+  const first = { modelEnum: 1533, displayLabel: 'Gemini Neon', input: 100, cacheRead: 800, output: 100, responseId: 'one', time: NOW }
+  const second = { ...first, responseId: 'two', time: NOW + 1000 }
+  const parent = await writeAgyDb(join(antigravityDir, 'a.db'), 'session-main', [first])
+  parent.close()
+  const fork = await writeAgyDb(join(antigravityDir, 'b.db'), 'session-main', [first, second])
+  fork.close()
+  return { home, now: () => NOW, externalSources: true, codexDir, antigravityDir, imageDir: join(home, 'images') }
+}
+
+test('sidebar: only the usage panel opts into the supported agent backends', () => {
+  const { contributes } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).dshGo
+  const panel = contributes.panels.find(item => item.id === 'usage')
+  assert.ok(panel.placement.includes('session.tab'))
+  assert.deepEqual(panel.backends, ['dsh', 'acp:dsh', 'codex', 'acp:agy'])
+  for (const item of Object.values(contributes).flat()) {
+    if (item !== panel) assert.equal(item.backends, undefined, item.id)
+  }
+})
+
+test('sidebar: separate session totals, cache coverage and exports survive deduplication and warm reload', { skip: !SQLITE_OK && 'no node:sqlite' }, async (t) => {
+  const options = await sidebarFixture(t)
+  const { dsh, acpDsh, codex, agy } = sidebarScopes
+  for (let pass = 0; pass < 2; pass++) {
+    const ledger = new UsageLedger(options)
+    try {
+      await ledger.refresh()
+      const batch = new Map()
+      const read = (scope) => usageData(ledger, scope, 'zh-CN', 'all', batch)
+      for (const [scope, source, total, calls, hit, label, full] of [
+        [dsh, 'dsh', '3k', '2', '88.89%', 'DSH', '3,000'],
+        [codex, 'codex', '4k', '1', '85.71%', 'Codex', '4,000'],
+        [agy, 'antigravity', '2k', '2', '88.89%', '反重力', '2,000'],
+        [acpDsh, 'dsh', '3k', '2', '88.89%', 'DSH', '3,000'],
+      ]) {
+        const data = read(scope)
+        assert.equal(data.all.total, '9k')
+        assert.equal(data.session.total, total)
+        assert.equal(data.session.calls, calls)
+        assert.equal(data.session.hit, hit)
+        assert.ok(summaryText(ledger, scope, 'zh-CN', source).includes(`本对话（${label}）: ${full} tokens`))
+        const row = cardData({ ledger, scope, locale: 'zh-CN', source }).rows[1]
+        assert.equal(row.value, total)
+        assert.ok(row.meta.includes(hit))
+        if (source !== 'dsh') assert.equal(row.label, `本对话（${label}）`)
+        const other = source === 'codex' ? 'antigravity' : 'codex'
+        assert.doesNotMatch(summaryText(ledger, scope, 'en-US', other), /This chat/)
+        assert.ok(!cardData({ ledger, scope, locale: 'en-US', source: other }).rows.some(row => row.label.startsWith('This chat')))
+      }
+      assert.equal(read({ ...codex, sessionId: 'ext:codex:missing' }).session.total, '—')
+      for (const scope of [
+        { ...codex, sessionId: agy.sessionId }, { ...agy, sessionId: dsh.sessionId },
+        { ...acpDsh, sessionId: codex.sessionId }, { sessionId: agy.sessionId },
+        { backend: 'unknown', sessionId: dsh.sessionId }, { backend: 'codex' },
+      ]) assert.equal(read(scope).session.total, '—')
+      assert.equal(totalTokens(ledger.session('session-main')), 3000)
+      assert.equal(ledger.session(codex.sessionId), undefined)
+      assert.equal(ledger.sessionTurnsOf(agy.sessionId).size, 0)
+    } finally { ledger.dispose() }
+  }
+})
+
+async function sidebarHost(t) {
+  const options = await sidebarFixture(t)
+  let panel
+  const ctx = {
+    on() {},
+    effect(fn) { t.after(fn()) },
+    inject(_deps, fn) { fn(ctx) },
+    dshGo: {
+      panel(id, def) { if (id === 'usage') panel = def },
+      strip() {}, turnNote() {}, refresh() {},
+    },
+  }
+  apply(ctx, options)
+  const zh = { locale: 'zh-CN' }
+  const pull = (scope, caps = zh) => {
+    let data
+    panel.data(scope, next => { data = next }, caps)()
+    return data
+  }
+  await panel.actions.refresh(sidebarScopes.dsh, zh).result()
+  return { panel, pull, zh }
+}
+
+test('sidebar: native filters, explicit All, cross-client switching, copy, verify and opt-out', { skip: !SQLITE_OK && 'no node:sqlite' }, async (t) => {
+  const { panel, pull, zh } = await sidebarHost(t)
+  const { dsh, acpDsh, codex, agy } = sidebarScopes
+  const en = { locale: 'en-US' }
+  const filter = (scope, value) => panel.actions.filter(scope, { ...zh, value })
+  const copy = scope => panel.actions.copy(scope, en).find(item => item.type === 'copy').text
+  assert.equal(pull(dsh).selectedSource, 'all')
+  assert.equal(pull(acpDsh).selectedSource, 'all')
+  assert.equal(pull(codex).selectedSource, 'codex')
+  assert.equal(pull(agy).selectedSource, 'antigravity')
+  assert.equal(pull(codex).all.total, '4k')
+  assert.equal(pull(agy).all.total, '2k')
+  assert.match(copy(codex), /This chat \(Codex\): 4,000 tokens/)
+  assert.match(copy(agy), /This chat \(Antigravity\): 2,000 tokens/)
+  for (const scope of [codex, agy, dsh]) {
+    const effects = await panel.actions.verify(scope, zh).result()
+    assert.match(effects.find(item => item.type === 'toast').text, /^核对：一致/)
+  }
+  filter(codex, 'all')
+  assert.equal(pull(codex, en).selectedSource, 'all')
+  assert.equal(pull(codex).all.total, '9k')
+  assert.match(JSON.stringify(await panel.view(codex, zh)), /本对话（Codex）/)
+  assert.equal(pull(agy).selectedSource, 'antigravity')
+  assert.equal(pull({ ...codex, sessionId: 'ext:codex:other' }).selectedSource, 'codex')
+  filter(agy, 'codex')
+  assert.equal(pull(agy).session.total, '2k')
+  assert.equal(pull(agy).all.total, '4k')
+  assert.doesNotMatch(copy(agy), /This chat/)
+  assert.match(JSON.stringify(await panel.view(agy, en)), /This chat \(Antigravity\)/)
+  filter(codex, 'codex')
+  panel.actions['disable-codex'](codex, zh)
+  assert.equal(pull(codex).session.total, '—')
+  assert.equal(pull(codex).all.total, '5k')
+  assert.match(JSON.stringify(await panel.view(codex, en)), /Codex is not included/)
+  assert.doesNotMatch(copy(codex), /This chat/)
+  assert.equal(pull(agy).selectedSource, 'antigravity')
+  assert.equal(pull(dsh).session.total, '3k')
+  panel.actions['enable-codex'](codex, zh)
+  await panel.actions.refresh(codex, zh).result()
+  assert.equal(pull(codex).selectedSource, 'codex')
+  assert.equal(pull(codex).session.total, '4k')
+})
+
+test('sidebar: exported PNGs stay in their backend, chat and filter', { skip: !SQLITE_OK || !canRender() }, async (t) => {
+  const { panel, pull, zh } = await sidebarHost(t)
+  const { dsh, codex, agy } = sidebarScopes
+  const cards = new Set()
+  for (const scope of [dsh, codex, agy]) {
+    assert.equal(pull(scope).imageSrc, 'asset:placeholder.png')
+    const effects = await panel.actions.export(scope, zh).result()
+    const src = effects.find(e => e.type === 'patch').data.imageSrc
+    assert.match(src, /^asset:usage-.*\.png$/)
+    assert.equal(pull(scope).imageSrc, src)
+    cards.add(src)
+    if (scope !== dsh) {
+      panel.actions.filter(scope, { ...zh, value: 'all' })
+      assert.equal(pull(scope).imageSrc, 'asset:placeholder.png')
+    }
+  }
+  assert.equal(cards.size, 3)
+})
+
 test('multi-client: unified aggregation, filtering, client share, DSH-only session, and verify', { skip: !SQLITE_OK && 'no node:sqlite' }, async () => {
   const home = mkdtempSync(join(tmpdir(), 'mc-dsh-'))
   const codexDir = mkdtempSync(join(tmpdir(), 'mc-codex-'))
@@ -259,6 +424,13 @@ test('multi-client: incremental updates (Codex append + Antigravity WAL), cache 
     await first.refresh()
     assert.equal(totalTokens(first.allTime('codex')), 5100)
     assert.equal(totalTokens(first.allTime('antigravity')), 2300)
+    const codex = { backend: 'codex', sessionId: 'ext:codex:codex-sess-1' }
+    const agy = { backend: 'acp:agy', sessionId: 'ext:acp:agy:agy-wal' }
+    const current = (ledger, scope) => usageData(ledger, scope, 'zh-CN', 'all').session
+    assert.equal(current(first, codex).total, '5.1k')
+    assert.equal(current(first, codex).hit, '86.67%')
+    assert.equal(current(first, agy).total, '2.3k')
+    assert.equal(current(first, agy).hit, '83.72%')
     assert.equal(first.days.has('1999-01-01'), false, 'real changes must trigger rebuild')
     first.dispose()
 
@@ -270,8 +442,12 @@ test('multi-client: incremental updates (Codex append + Antigravity WAL), cache 
 
     const second = new UsageLedger({ home, now: () => NOW, codexDir, antigravityDir: agyDir, externalSources: true })
     assert.equal(totalTokens(second.allTime('codex')), 5100, 'loaded from external cache before scan')
+    assert.equal(current(second, codex).total, '5.1k')
+    assert.equal(current(second, agy).total, '2.3k')
     await second.refresh()
     assert.equal(totalTokens(second.allTime('codex')), 5100, 'deleted Codex log retains cached history')
+    assert.equal(current(second, codex).total, '5.1k')
+    assert.equal(current(second, codex).calls, '2')
     assert.equal(second.sourceState('codex').lostFiles, 1)
     assert.ok(historyNote(second, 'zh-CN', 'codex').includes('缓存保留'))
     second.dispose()
@@ -378,6 +554,13 @@ test('multi-client: opt-in privacy disclosure and host panel actions (enable, fi
     const beforeView = panel.view({ sessionId: 'session-main' }, { locale: 'zh-CN' })
     const beforeData = pull({ sessionId: 'session-main' })
     assert.equal(beforeData.all.total, '3k', 'external sources must not be scanned before opt-in')
+    const codex = { backend: 'codex', sessionId: 'ext:codex:codex-sess-1' }
+    const agy = { backend: 'acp:agy', sessionId: 'ext:acp:agy:agy-host' }
+    for (const scope of [codex, agy]) {
+      assert.equal(pull(scope).session.total, '—')
+      assert.match(JSON.stringify(panel.view(scope, { locale: 'zh-CN' })), /当前统计未包含/)
+    }
+    assert.equal(existsSync(join(home, 'cache', 'dsh-go-token-usage', 'external-index.json')), false)
     const collapsible = beforeView.children.at(-1)
     assert.ok(collapsible, 'disclosure section must exist')
     assert.equal(collapsible.expanded, true, 'auto-expands on first detection so user sees scope disclosure')
@@ -399,6 +582,8 @@ test('multi-client: opt-in privacy disclosure and host panel actions (enable, fi
     assert.deepEqual(afterView.children[0].options.map((o) => o.value), ['all', 'dsh', 'codex', 'antigravity'])
     const allData = pull({ sessionId: 'session-main' })
     assert.equal(allData.all.total, '9k')
+    assert.equal(pull(codex).session.total, '4k')
+    assert.equal(pull(agy).session.total, '2k')
 
     // User switches filter to Codex
     const filterEffects = panel.actions.filter({ sessionId: 'session-main' }, { value: { value: 'codex' }, locale: 'zh-CN' })

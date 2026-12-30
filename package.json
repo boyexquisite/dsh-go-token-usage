@@ -103,6 +103,12 @@
             "en": "Token usage"
           },
           "icon": "chart",
+          "backends": [
+            "dsh",
+            "acp:dsh",
+            "codex",
+            "acp:agy"
+          ],
           "placement": [
             "session.tab",
             "features",

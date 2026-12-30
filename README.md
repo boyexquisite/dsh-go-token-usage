@@ -27,6 +27,14 @@ npx dsh-go-token-usage@latest status
 - **预览变更**用 `install --dry-run`。`--profile <名称>` 默认是 `web`。`--from` 接受 npm 包、压缩包或本地目录，目录会先复制到 `$DSH_HOME/dsh-go/plugins/dsh-go-token-usage`。
 - **桥接升级**会校验[固定版本](https://github.com/ccch1mneyyy/dsh-Go/tree/a043d6df6afbe773ac643c2e166096b5beec5675/runtime/bridge/dsh-go-bridge)的逐文件 SHA-256。安装器识别未修改的旧版并备份升级，保留自定义桥接和另行安装的桥接。若旧版导致 DSH 0.3 面板返回 HTTP 400，先看 `status`。只有确定要替换本地改动时才用 `bridge --force`。原目录会保留为 `dsh-go-bridge.bak-<时间戳>`，注册失败时会尝试还原。即使指定 `--force` 也会跳过手机内置桥接。
 
+## 在对话侧栏打开
+
+在同一台主机安装一次即可。打开 DSH Go 的对话侧栏，进入「插件」里的「Token 用量」。DSH 的普通对话和 ACP 入口都支持。Codex 和反重力使用各自的会话编号，原有的「用量」页签仍保留。
+
+外部会话面板需要支持这项功能的 App 和桥接，且该连接能访问同一台主机的 DSH Web。已验证 DSH Go 2.3.3 和桥接 0.5.0。这里的安装器固定提供较早的桥接 0.4.0，可能只显示 DSH 入口。已配好新版桥接时，用 `install --no-bridge` 只装插件。
+
+在 DSH 中默认查看「全部」。在 Codex 和反重力中，已开启统计时默认查看当前客户端，也可以手动选「全部」。侧栏不会自动开启外部日志统计。状态条、每轮脚注和峰谷价面板保留在原生 DSH 对话中。
+
 ## 选择客户端
 
 首次只检测日志目录是否存在、能否访问。展开面板底部的「多客户端统计」或检测提示，按需开启。**全部开启**也包含将来检测到的客户端。升级保留已保存的选择，原先只启用了 Codex 和反重力的用户可以单独开启 Claude。
@@ -38,7 +46,9 @@ npx dsh-go-token-usage@latest status
 | 反重力 | `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity-cli}/conversations/*.db` | `DSH_TOKEN_USAGE_ANTIGRAVITY_DIR` |
 | Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/**/*.jsonl` | `DSH_TOKEN_USAGE_CLAUDE_DIR` |
 
-未保存选择时，可在启动引擎前设置 `DSH_TOKEN_USAGE_SOURCES=codex,claude`，或设为 `all`。检测到且启用的客户端会出现在顶部下拉框。选择「全部」可查看累计占比。停用某端后会从合计中移除，保留本地历史缓存。使用同一 `DSH_HOME` 的引擎共享已保存的选择，复制和出图前会复查设置。「本对话」始终指当前 DSH 会话，子智能体仅计入时间窗口与累计。
+未保存选择时，可在启动引擎前设置 `DSH_TOKEN_USAGE_SOURCES=codex,claude`，或设为 `all`。检测到且启用的客户端会出现在顶部下拉框。选择「全部」可查看累计占比。停用某端后会从合计中移除，保留本地历史缓存。使用同一 `DSH_HOME` 的引擎共享已保存的选择，复制和出图前会复查设置。
+
+「本对话」始终指正在查看的会话。没有匹配记录时显示「—」。切到其他客户端后，面板会标出会话归属，复制和出图会省略筛选范围外的会话。DSH 子智能体仅计入时间窗口与累计。
 
 ## 阅读统计
 
