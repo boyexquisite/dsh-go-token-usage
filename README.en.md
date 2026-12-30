@@ -35,6 +35,8 @@ External panels require a compatible app and bridge, with DSH Web reachable on t
 
 DSH opens on **All**. Codex and Antigravity default to their own client when enabled. Choose **All** for a combined report. Opening the panel does not grant access to other logs. The strip, per-turn notes and peak-rate panel stay in native DSH conversations.
 
+The client filter changes lifetime and period totals. **This chat** always follows the open conversation and names its source when you switch clients. Other devices viewing the same conversation follow your selection until the host service restarts. With **All** selected, client shares appear below the 30-day summary.
+
 ## Select clients
 
 Initially the plugin checks external log directories for existence and access. Expand **Multi-client usage** or the detection prompt to choose clients. **Enable all** also covers clients detected later. Upgrades keep saved choices. If you enabled only Codex and Antigravity before, you can now enable Claude separately.

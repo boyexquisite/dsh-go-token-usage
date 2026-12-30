@@ -9,7 +9,8 @@ import zlib from 'node:zlib'
 import { UsageLedger } from '../lib/ledger.js'
 import { canRender, cardData, ensureRenderer, pickTempDir, renderUsageImage, safeEnsureDir } from '../lib/render.js'
 import { resolveExecutable } from '../lib/exec.js'
-import { imagePanelData, usageView } from '../lib/view.js'
+import { imagePanelData, panelDetails, usageView } from '../lib/view.js'
+import { bindPanel } from './panel-bindings.js'
 
 const NOW = new Date(2026, 10, 12, 12, 0, 0).getTime()
 const call = (seq, provider, model, input, cached, output) =>
@@ -46,9 +47,16 @@ const collect = (node, type, out = []) => {
 test('usageView: one panel with the image at the bottom and four actions', () => {
   const view = usageView({}, { locale: 'zh-CN' })
   assert.equal(view.v, 2)
-  const image = collect(view, 'image')[0]
-  assert.deepEqual(image.src, { $: 'data.imageSrc' })
-  assert.deepEqual(image.aspect, { $: 'data.imageAspect' })
+  const dynamic = view.children.find(item => item.children?.$ === 'data.details')
+  assert.ok(dynamic)
+  const preview = imagePanelData({ src: 'asset:test.png', aspect: 0.66, caption: '图片' }, 'zh-CN')
+  const data = { selectedSource: 'dsh', updated: '已更新' }
+  const block = bindPanel(dynamic, panelDetails({}, 'zh-CN', data, preview))
+  const image = collect(block, 'image')[0]
+  assert.equal(image.src, preview.imageSrc)
+  assert.equal(image.aspect, preview.imageAspect)
+  assert.equal(block.children[1].text, preview.imageCaption)
+  assert.equal(block.children.at(-1).text, data.updated)
   const menu = view.children.find(node => node.type === 'collapsible' && node.label === '常用操作')
   assert.equal(menu.expanded, false)
   assert.deepEqual(collect(menu, 'actions').map(group => group.items.map(item => item.action)), [

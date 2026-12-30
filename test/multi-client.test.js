@@ -11,7 +11,8 @@ import { apply } from '../lib/index.js'
 import { canRender, cardData, renderUsageImage } from '../lib/render.js'
 import { hasBuiltinSqlite } from '../lib/sources/antigravity.js'
 import { totalTokens } from '../lib/tally.js'
-import { historyNote, stripData, summaryText, usageData, usageView, verifyLine } from '../lib/view.js'
+import { historyNote, panelDetails, stripData, summaryText, usageData, usageView, verifyLine } from '../lib/view.js'
+import { bindPanel } from './panel-bindings.js'
 
 const SQLITE_OK = await hasBuiltinSqlite()
 const NOW = new Date(2026, 11, 20, 14, 0, 0).getTime()
@@ -187,13 +188,14 @@ test('sidebar: separate session totals, cache coverage and exports survive dedup
 async function sidebarHost(t) {
   const options = await sidebarFixture(t)
   let panel
+  const stale = []
   const ctx = {
     on() {},
     effect(fn) { t.after(fn()) },
     inject(_deps, fn) { fn(ctx) },
     dshGo: {
       panel(id, def) { if (id === 'usage') panel = def },
-      strip() {}, turnNote() {}, refresh() {},
+      strip() {}, turnNote() {}, refresh(id, scope) { stale.push([id, scope]) },
     },
   }
   apply(ctx, options)
@@ -204,8 +206,58 @@ async function sidebarHost(t) {
     return data
   }
   await panel.actions.refresh(sidebarScopes.dsh, zh).result()
-  return { panel, pull, zh }
+  stale.length = 0
+  return { panel, pull, zh, stale }
 }
+
+test('sidebar: a picker change updates both languages without invalidating the pending save', { skip: !SQLITE_OK }, async t => {
+  const { panel, stale } = await sidebarHost(t)
+  const cases = [
+    [sidebarScopes.dsh, '3k', 'DSH'], [sidebarScopes.acpDsh, '3k', 'DSH'],
+    [sidebarScopes.codex, '4k', 'Codex'], [sidebarScopes.agy, '2k', 'Antigravity'],
+  ]
+  const totals = { all: '9k', codex: '4k', dsh: '3k', antigravity: '2k' }
+  for (const [scope, total, name] of cases) {
+    const languages = ['zh-CN', 'en-US']
+    const feeds = {}
+    const templates = {}
+    for (const locale of languages) {
+      templates[locale] = await panel.view(scope, { locale })
+      t.after(panel.data(scope, data => { feeds[locale] = data }, { locale }))
+    }
+    for (const value of ['dsh', 'all', 'antigravity', 'codex', 'codex', 'all']) {
+      const effects = panel.actions.filter(scope, {
+        locale: 'zh-CN', userGesture: false, value: { bind: 'data.selectedSource', value },
+      })
+      // A refresh in the HTTP response belongs to the caller. A WS stale
+      // before the reply supersedes that same caller's in-flight request.
+      assert.deepEqual(effects, [{ type: 'refresh' }])
+      assert.deepEqual(stale, [])
+      for (const locale of languages) {
+        const data = feeds[locale]
+        assert.equal(data.selectedSource, value)
+        assert.equal(data.all.total, totals[value])
+        assert.equal(data.session.total, total)
+        const view = bindPanel(templates[locale], data)
+        const cards = view.children.flatMap(c => c.children ?? [])
+        const share = cards.find(c => c.style?.background === 'indigo')
+        assert.equal(!!share, value === 'all')
+        if (share) {
+          assert.equal(share.children[0].text, locale === 'zh-CN' ? '客户端占比' : 'Client share')
+          assert.deepEqual(share.children[2].rows, data.clientShare.rows)
+        }
+        const chat = view.children.find(c => c.style?.background === 'green')
+        const title = chat.children[0].spans[0].text
+        assert.equal(title, data.sessionTitle)
+        if (locale === 'en-US' && value !== name.toLowerCase() && !(value === 'all' && name === 'DSH')) {
+          assert.equal(title, 'This chat (' + name + ')')
+        }
+        assert.ok(Buffer.byteLength(JSON.stringify(data)) < 16384)
+        assert.ok(!JSON.stringify(data.details).includes('"$":'), 'bound content cannot itself use bindings')
+      }
+    }
+  }
+})
 
 test('sidebar: native filters, explicit All, cross-client switching, copy, verify and opt-out', { skip: !SQLITE_OK && 'no node:sqlite' }, async (t) => {
   const { panel, pull, zh } = await sidebarHost(t)
@@ -228,14 +280,14 @@ test('sidebar: native filters, explicit All, cross-client switching, copy, verif
   filter(codex, 'all')
   assert.equal(pull(codex, en).selectedSource, 'all')
   assert.equal(pull(codex).all.total, '9k')
-  assert.match(JSON.stringify(await panel.view(codex, zh)), /本对话（Codex）/)
+  assert.match(JSON.stringify(bindPanel(await panel.view(codex, zh), pull(codex))), /本对话（Codex）/)
   assert.equal(pull(agy).selectedSource, 'antigravity')
   assert.equal(pull({ ...codex, sessionId: 'ext:codex:other' }).selectedSource, 'codex')
   filter(agy, 'codex')
   assert.equal(pull(agy).session.total, '2k')
   assert.equal(pull(agy).all.total, '4k')
   assert.doesNotMatch(copy(agy), /This chat/)
-  assert.match(JSON.stringify(await panel.view(agy, en)), /This chat \(Antigravity\)/)
+  assert.match(JSON.stringify(bindPanel(await panel.view(agy, en), pull(agy, en))), /This chat \(Antigravity\)/)
   filter(codex, 'codex')
   panel.actions['disable-codex'](codex, zh)
   assert.equal(pull(codex).session.total, '—')
@@ -255,16 +307,22 @@ test('sidebar: exported PNGs stay in their backend, chat and filter', { skip: !S
   const { dsh, codex, agy } = sidebarScopes
   const cards = new Set()
   for (const scope of [dsh, codex, agy]) {
+    const template = await panel.view(scope, zh)
+    const original = pull(scope).selectedSource
+    const visible = () => bindPanel(template, pull(scope)).children.flatMap(c => c.children ?? []).find(c => c.type === 'image')
     assert.equal(pull(scope).imageSrc, 'asset:placeholder.png')
+    assert.equal(visible(), undefined)
     const effects = await panel.actions.export(scope, zh).result()
     const src = effects.find(e => e.type === 'patch').data.imageSrc
     assert.match(src, /^asset:usage-.*\.png$/)
     assert.equal(pull(scope).imageSrc, src)
+    assert.equal(visible().src, src)
     cards.add(src)
-    if (scope !== dsh) {
-      panel.actions.filter(scope, { ...zh, value: 'all' })
-      assert.equal(pull(scope).imageSrc, 'asset:placeholder.png')
-    }
+    panel.actions.filter(scope, { ...zh, value: scope === dsh ? 'codex' : 'all' })
+    assert.equal(pull(scope).imageSrc, 'asset:placeholder.png')
+    assert.equal(visible(), undefined)
+    panel.actions.filter(scope, { ...zh, value: original })
+    assert.equal(visible().src, src)
   }
   assert.equal(cards.size, 3)
 })
@@ -340,7 +398,10 @@ test('multi-client: unified aggregation, filtering, client share, DSH-only sessi
     })
     assert.equal(viewAll.children[0].type, 'select')
     assert.deepEqual(viewAll.children[0].options.map((o) => o.label), ['全部', 'DSH', 'Codex', '反重力'])
-    assert.ok(viewAll.children.some((c) => c.type === 'stack' && c.style?.background === 'indigo'), 'client share card shown in all view')
+    const bound = bindPanel(viewAll, { ...allData, ...panelDetails({ sessionId: 'session-main' }, 'zh-CN', allData, null) })
+    const share = bound.children.flatMap(c => c.children ?? []).find(c => c.style?.background === 'indigo')
+    assert.ok(share, 'client share card shown in all view')
+    assert.deepEqual(share.children.find(c => c.type === 'chart').categories, allData.clientShare.labels)
 
     // Copy summary honors filter
     const textAll = summaryText(ledger, { sessionId: 'session-main' }, 'zh-CN', 'all')

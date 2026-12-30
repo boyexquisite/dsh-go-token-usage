@@ -44,7 +44,7 @@ const collect = (node, type, out = []) => {
   return out
 }
 
-const sections = (view) => view.children.filter((c) => c.type === 'stack')
+const sections = (view) => view.children.filter((c) => c.type === 'stack' && c.style?.card)
 
 test('usageView: five aligned cards in the requested order', async () => {
   const home = homeWithLog()
@@ -638,7 +638,7 @@ test('client management keeps a short heading and hides absent clients without h
     claude: { detected: true, enabled: false },
   }
   for (const locale of ['en-US', 'zh-CN']) {
-    const panel = usageView({}, { locale }, { clients, showImage: false })
+    const panel = usageView({}, { locale }, { clients })
     assert.equal(collect(panel, 'image').length, 0)
     const management = panel.children.at(-1)
     assert.ok(management.label.length <= 20)

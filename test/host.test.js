@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import zlib from 'node:zlib'
 import { apply } from '../lib/index.js'
+import { bindPanel } from './panel-bindings.js'
 import { UsageLedger } from '../lib/ledger.js'
 import { canRender } from '../lib/render.js'
 import { resolveExecutable } from '../lib/exec.js'
@@ -646,8 +647,12 @@ test('a live bridge loads a card on first export and hides it when gone', { skip
   const scope = { sessionId: 'session-aaa' }
   const other = { sessionId: 'session-bbb' }
   const options = { locale: 'en-US' }
-  const shown = target => panel.view(target, options).children.some(node => node.type === 'image')
   await panel.actions.refresh(scope, options).result()
+  const template = panel.view(scope, options)
+  const shown = target => {
+    const current = bindPanel(template, pull(panel.data, target, options.locale))
+    return current.children.some(node => node.children?.some(child => child.type === 'image'))
+  }
   changes.length = 0
   assert.equal(shown(scope), false)
   assert.equal(shown(other), false)
@@ -656,29 +661,51 @@ test('a live bridge loads a card on first export and hides it when gone', { skip
     assert.equal(effects[0].text, 'Usage image ready')
     assert.ok(shown(scope))
     assert.equal(shown(other), false)
-    assert.deepEqual(changes, [['usage', 'session-aaa']])
+    assert.deepEqual(changes, [], 'showing a card must not invalidate its pending export')
   }
   for (const name of readdirSync(imageDir)) rmSync(join(imageDir, name), { force: true })
   assert.equal(shown(scope), false)
-  assert.deepEqual(changes, [['usage', 'session-aaa'], ['usage', 'session-aaa']])
+  assert.deepEqual(changes, [], 'deleting a card only changes the feed')
 })
 
-test('filter changes refresh same-language layouts and leave active sessions selected', async t => {
+test('a picker save patches same-language peers without a stale frame, including repeat picks', async t => {
   const changes = []
-  const { panel, scope, act } = await multiClientPanel(t, (id, scope) => changes.push([id, scope]))
+  const { panel, scope, act, dir } = await multiClientPanel(t, (id, scope) => changes.push([id, scope]))
   const opts = { locale: 'en-US' }
+  writeFileSync(join(dir, 'filter.jsonl'), JSON.stringify({
+    type: 'assistant', timestamp: NOW, message: { id: 'filter', usage: { input_tokens: 817 } },
+  }))
+  await act('refresh').result()
   let active
   t.after(panel.data(scope, value => { active = value }, opts))
   changes.length = 0
-  act('filter', 'claude')
-  act('filter', 'claude')
-  assert.deepEqual(changes, [['usage', scope]])
+  const template = await panel.view(scope, opts)
+  const visible = () => bindPanel(template, active)
+  const share = () => visible().children.flatMap(node => node.children ?? []).find(node => node.style?.background === 'indigo')
+  assert.ok(share())
+  const reads = t.mock.method(UsageLedger.prototype, 'clientStates')
+  const reports = t.mock.method(UsageLedger.prototype, 'todayModels')
+  for (let i = 0; i < 2; i++) {
+    const effects = act('filter', { bind: 'data.selectedSource', value: 'claude' })
+    assert.deepEqual(effects.map(e => e.type), ['patch'])
+    assert.equal(effects[0].data.selectedSource, 'claude')
+    assert.deepEqual(effects[0].data, active, 'the HTTP reply matches the live snapshot')
+    assert.equal(active.all.total, '817')
+    assert.equal(reads.mock.callCount(), i + 1, 'reuse the client state used for validation')
+    assert.equal(reports.mock.callCount(), i + 1, 'no second report for the reply')
+    assert.equal(share(), undefined)
+    assert.match(JSON.stringify(visible()), /This chat \(DSH\)/)
+    assert.deepEqual(changes, [], 'a stale frame before the reply cancels the save')
+  }
   for (let i = 0; i < 80; i++) panel.actions.filter({ sessionId: 'session-' + i }, { ...opts, value: 'dsh' })
   assert.equal(active.selectedSource, 'claude')
   assert.equal(pull(panel.data, scope, 'en-US').selectedSource, 'claude')
   act('filter', 'all')
-  assert.deepEqual(changes.at(-1), ['usage', scope])
+  assert.deepEqual(changes, [])
   assert.equal(active.selectedSource, 'all')
+  assert.deepEqual(share().children.find(n => n.type === 'table').rows, active.clientShare.rows)
+  assert.doesNotMatch(JSON.stringify(visible()), /This chat \(DSH\)/)
+  assert.deepEqual(await panel.view(scope, opts), template)
 })
 
 for (const action of ['refresh', 'verify']) {
@@ -822,7 +849,9 @@ test('a second filter change while a native view waits uses the newer bridge flu
   assert.equal(flushed, 'dsh')
   act('filter', 'all')
   const view = await request
-  assert.match(JSON.stringify(view), /data\.clientShare\.labels/)
+  const current = bindPanel(view, pull(panel.data, scope, caps.locale))
+  const cards = current.children.flatMap(node => node.children ?? [])
+  assert.ok(cards.some(node => node.style?.background === 'indigo'), 'All has its share card after the second switch')
   assert.equal(flushed, 'all')
   assert.ok(!('then' in panel.view(scope, caps)))
 })
